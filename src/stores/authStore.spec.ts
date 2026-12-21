@@ -63,6 +63,7 @@ describe('인증 스토어와 API 요청', () => {
   afterEach(() => {
     eject()
     apiClient.defaults.adapter = originalAdapter
+    vi.restoreAllMocks()
   })
 
   async function signIn() {
@@ -329,5 +330,111 @@ describe('인증 스토어와 API 요청', () => {
     ])
     expect(auth.isAuthenticated).toBe(true)
     expect(onExpired).not.toHaveBeenCalled()
+  })
+  it('Fetch와 Axios의 동시 401 및 늦은 401이 한 번의 토큰 재발급을 공유한다', async () => {
+    await signIn()
+    const refresh = deferred()
+    const late = deferred()
+    adapter.mockImplementation(async (config) => {
+      if (config.url === '/auth/refresh') {
+        await refresh.promise
+        return tokenResponse(config, 'rotated-token')
+      }
+      if (config.headers.get('Authorization') === 'Bearer login-token')
+        throw unauthorized(config, 'ACCESS_TOKEN_EXPIRED')
+      return success(config, profile)
+    })
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const headers = new Headers(init?.headers)
+      expect(init?.credentials).toBe('same-origin')
+      if (headers.get('Authorization') === 'Bearer login-token') {
+        if (input === '/api/v1/late') await late.promise
+        return new Response(null, { status: 401 })
+      }
+      expect(headers.get('Authorization')).toBe('Bearer rotated-token')
+      return new Response('ok')
+    })
+    const fetchRequest = auth.authenticatedFetch('/api/v1/messages', {
+      method: 'POST',
+      body: '{"content":"질문"}',
+    })
+    const lateRequest = auth.authenticatedFetch('/api/v1/late', { method: 'POST' })
+    const axiosRequest = apiClient.get('/protected')
+    await vi.waitFor(() => expect(requestPaths()).toContain('/auth/refresh'))
+    refresh.resolve()
+    await Promise.all([fetchRequest, axiosRequest])
+    late.resolve()
+    await lateRequest
+    expect(requestPaths().filter((url) => url === '/auth/refresh')).toHaveLength(1)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(auth.$state).not.toHaveProperty('accessToken')
+  })
+
+  it('Fetch 재시도도 401이면 세션을 만료하고 세 번째 POST를 하지 않는다', async () => {
+    await signIn()
+    adapter.mockImplementation(async (config) => tokenResponse(config, 'rotated-token'))
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(null, { status: 401 }))
+    expect((await auth.authenticatedFetch('/api/v1/messages', { method: 'POST' })).status).toBe(401)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(requestPaths().filter((url) => url === '/auth/refresh')).toHaveLength(1)
+    expect(auth.isAuthenticated).toBe(false)
+    expect(onExpired).toHaveBeenCalledOnce()
+  })
+
+  it('Fetch 초기 401 뒤 재발급 실패 시 POST를 재전송하지 않는다', async () => {
+    await signIn()
+    adapter.mockImplementation(async (config) => {
+      throw unauthorized(config, 'INVALID_REFRESH_TOKEN')
+    })
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(null, { status: 401 }))
+    expect((await auth.authenticatedFetch('/api/v1/messages', { method: 'POST' })).status).toBe(401)
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(onExpired).toHaveBeenCalledOnce()
+  })
+
+  it('Fetch가 재발급 대기 중 중단되면 재발급 완료 후 POST를 다시 보내지 않는다', async () => {
+    await signIn()
+    const refresh = deferred()
+    adapter.mockImplementation(async (config) => {
+      await refresh.promise
+      return tokenResponse(config, 'rotated-token')
+    })
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(null, { status: 401 }))
+    const controller = new AbortController()
+    const request = expect(
+      auth.authenticatedFetch('/api/v1/messages', { method: 'POST', signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.waitFor(() => expect(requestPaths()).toContain('/auth/refresh'))
+    controller.abort()
+    refresh.resolve()
+    await request
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('Fetch 200/500 및 네트워크 오류를 자동 재시도하지 않고 외부 주소에 인증을 보내지 않는다', async () => {
+    await signIn()
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response('event: meta\n', { headers: { 'Content-Type': 'text/event-stream' } }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockRejectedValueOnce(new TypeError('network'))
+    await auth.authenticatedFetch('/api/v1/messages', { method: 'POST' })
+    await auth.authenticatedFetch('/api/v1/messages', { method: 'POST' })
+    await expect(auth.authenticatedFetch('/api/v1/messages', { method: 'POST' })).rejects.toThrow(
+      'network',
+    )
+    await expect(
+      auth.authenticatedFetch('https://external.example/api/v1/messages', { method: 'POST' }),
+    ).rejects.toThrow('주소')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(requestPaths()).not.toContain('/auth/refresh')
   })
 })

@@ -88,31 +88,27 @@ async function mockRooms(page: Page, initialRooms: ReturnType<typeof room>[]) {
   return { requests, failedMethods }
 }
 
-test('상담 생성 확인을 취소한 뒤 생성하고 제목을 변경하고 삭제한다', async ({ page }) => {
+test('새 상담은 모달 없이 입력으로 전환하고 기존 상담의 제목 변경과 삭제를 유지한다', async ({
+  page,
+}) => {
   const { requests } = await mockRooms(page, [room(1, '임금 명세서 문의')])
-  await page.goto('/chat')
+  await page.goto('/chat/1')
   await expect(page.getByRole('link', { name: '임금 명세서 문의' })).toBeVisible()
-
-  const create = page.getByRole('button', { name: '새 상담', exact: true })
-  await create.click()
-  const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: '취소' }).click()
+  await page.getByRole('button', { name: '새 상담', exact: true }).click()
+  await expect(page).toHaveURL(/\/chat$/)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: '상담할 내용' })).toBeVisible()
   expect(requests.some((request) => request.startsWith('POST'))).toBe(false)
-
-  await create.click()
-  await dialog.getByRole('button', { name: '만들기' }).click()
-  await expect(page).toHaveURL(/\/chat\/100$/)
-
+  await page.getByRole('link', { name: '임금 명세서 문의' }).click()
+  const dialog = page.getByRole('dialog')
   await page.getByRole('button', { name: '제목 변경' }).click()
   await dialog.getByRole('textbox').fill('퇴직금 지급 문의')
   await dialog.getByRole('button', { name: '저장' }).click()
   await expect(page.getByRole('link', { name: '퇴직금 지급 문의' })).toBeVisible()
-
   await page.getByRole('button', { name: '상담 삭제' }).click()
   await dialog.getByRole('button', { name: '삭제', exact: true }).click()
   await expect(page).toHaveURL(/\/chat$/)
   await expect(page.getByRole('link', { name: '퇴직금 지급 문의' })).toHaveCount(0)
-  await expect(page.getByRole('link', { name: '임금 명세서 문의' })).toBeVisible()
 })
 
 test('모바일에서 불러온 목록을 검색하고 더 보기로 다음 페이지를 연다', async ({ page }) => {
@@ -124,6 +120,7 @@ test('모바일에서 불러온 목록을 검색하고 더 보기로 다음 페�
   await mockRooms(page, rooms)
   await page.goto('/chat')
 
+  await page.getByRole('button', { name: '상담 목록', exact: true }).click()
   await page.getByRole('button', { name: '상담 검색' }).click()
   const search = page.getByRole('searchbox', { name: '상담 제목 검색' })
   await search.fill('연차')
@@ -139,19 +136,12 @@ test('모바일에서 불러온 목록을 검색하고 더 보기로 다음 페�
   await expect(page.getByRole('heading', { name: '연차 사용 문의' })).toBeVisible()
 })
 
-test('목록 조회와 상담 생성 실패에서 재시도 후 상담을 계속할 수 있다', async ({ page }) => {
+test('목록 조회 실패에서 재시도 후 상담을 계속할 수 있다', async ({ page }) => {
   const { failedMethods } = await mockRooms(page, [room(1, '급여 문의')])
   failedMethods.add('GET')
   await page.goto('/chat')
   await page.getByRole('button', { name: /다시 시도/ }).click()
   await expect(page.getByRole('link', { name: '급여 문의' })).toBeVisible()
-
-  failedMethods.add('POST')
-  await page.getByRole('button', { name: '새 상담', exact: true }).click()
-  const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: '만들기' }).click()
-  await expect(dialog.getByRole('alert')).toBeVisible()
-  await expect(page).toHaveURL(/\/chat$/)
-  await dialog.getByRole('button', { name: '만들기' }).click()
-  await expect(page).toHaveURL(/\/chat\/100$/)
+  await page.getByRole('link', { name: '급여 문의' }).click()
+  await expect(page).toHaveURL(/\/chat\/1$/)
 })

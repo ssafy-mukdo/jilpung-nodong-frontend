@@ -192,5 +192,5 @@ test('모바일의 긴 본문과 입력 초안이 화면 폭을 넘지 않는다
   await expect(page.getByRole('article')).toHaveCount(20)
   await page.getByRole('textbox', { name: '상담할 내용' }).fill('근로계약서확인'.repeat(100))
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await expect(page.getByRole('button', { name: '질문 전송' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '질문 전송' })).toBeEnabled()
 })
