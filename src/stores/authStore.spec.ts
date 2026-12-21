@@ -1,0 +1,333 @@
+import { AxiosError } from 'axios'
+import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { apiClient } from '@/api/client'
+import type { MemberResponse } from '@/types/member'
+import { installAuthInterceptors, useAuthStore } from './authStore'
+
+const credentials = { email: 'member@example.com', password: 'password123' }
+const profile: MemberResponse = {
+  memberId: 1,
+  email: credentials.email,
+  nickname: '회원',
+  memberRole: 'USER',
+}
+const originalAdapter = apiClient.defaults.adapter
+
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((settle) => {
+    resolve = settle
+  })
+  return { promise, resolve }
+}
+
+function response(config: InternalAxiosRequestConfig, status: number, data?: unknown) {
+  return { config, status, statusText: '', headers: {}, data }
+}
+
+function success(config: InternalAxiosRequestConfig, data: unknown) {
+  return response(config, 200, { success: true, message: 'success', data })
+}
+
+function tokenResponse(config: InternalAxiosRequestConfig, accessToken: string) {
+  return success(config, { accessToken, tokenType: 'Bearer', expiresIn: 900 })
+}
+
+function unauthorized(config: InternalAxiosRequestConfig, errorCode: string) {
+  return new AxiosError(
+    'Unauthorized',
+    AxiosError.ERR_BAD_REQUEST,
+    config,
+    undefined,
+    response(config, 401, { success: false, errorCode, message: 'Unauthorized', errors: null }),
+  )
+}
+
+describe('인증 스토어와 API 요청', () => {
+  let auth: ReturnType<typeof useAuthStore>
+  let eject: () => void
+  const onExpired = vi.fn()
+  const adapter = vi.fn<AxiosAdapter>()
+
+  beforeEach(() => {
+    const pinia = createPinia()
+    auth = useAuthStore(pinia)
+    eject = installAuthInterceptors(pinia, onExpired)
+    apiClient.defaults.adapter = adapter
+    onExpired.mockReset()
+    adapter.mockReset()
+  })
+
+  afterEach(() => {
+    eject()
+    apiClient.defaults.adapter = originalAdapter
+  })
+
+  async function signIn() {
+    adapter.mockImplementationOnce(async (config) => tokenResponse(config, 'login-token'))
+    adapter.mockImplementationOnce(async (config) => success(config, profile))
+    await auth.login(credentials)
+  }
+
+  function requestPaths() {
+    return adapter.mock.calls.map(([config]) => config.url)
+  }
+
+  it('로그인, 재발급, 회원 조회, 로그아웃에 각각 15초 요청 제한을 적용한다', async () => {
+    adapter.mockImplementationOnce(async (config) => tokenResponse(config, 'restored-token'))
+    adapter.mockImplementationOnce(async (config) => success(config, profile))
+    await auth.initialize()
+    await signIn()
+    adapter.mockImplementationOnce(async (config) => response(config, 204))
+    await auth.logout()
+
+    expect(adapter.mock.calls.map(([config]) => [config.url, config.timeout])).toEqual([
+      ['/auth/refresh', 15000],
+      ['/members/me', 15000],
+      ['/auth/login', 15000],
+      ['/members/me', 15000],
+      ['/auth/logout', 15000],
+    ])
+  })
+
+  it('쿠키로 한 번만 재발급한 후 Bearer 헤더로 회원 정보를 복원한다', async () => {
+    adapter.mockImplementation(async (config) => {
+      if (config.url === '/auth/refresh') {
+        expect(config.method).toBe('post')
+        expect(config.data).toBeUndefined()
+        expect(config.withCredentials).toBe(true)
+        expect(config.headers.get('X-Requested-With')).toBe('XMLHttpRequest')
+        expect(config.headers.has('Authorization')).toBe(false)
+        return tokenResponse(config, 'restored-token')
+      }
+      expect(config.headers.get('Authorization')).toBe('Bearer restored-token')
+      return success(config, profile)
+    })
+
+    await Promise.all([auth.initialize(), auth.initialize()])
+    await auth.initialize()
+
+    expect(requestPaths()).toEqual(['/auth/refresh', '/members/me'])
+    expect(auth.initialized).toBe(true)
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.member).toEqual(profile)
+    expect(auth.$state).not.toHaveProperty('accessToken')
+  })
+
+  it('쿠키가 없는 경우 초기화를 마치고 비로그인 상태를 유지한다', async () => {
+    adapter.mockImplementation(async (config) => {
+      throw unauthorized(config, 'INVALID_REFRESH_TOKEN')
+    })
+
+    await auth.initialize()
+
+    expect(requestPaths()).toEqual(['/auth/refresh'])
+    expect(auth.initialized).toBe(true)
+    expect(auth.member).toBeNull()
+    expect(auth.isAuthenticated).toBe(false)
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  it('로그인 실패 시 원본 Axios 오류를 전달하고 재발급하지 않는다', async () => {
+    adapter.mockImplementation(async (config) => {
+      expect(JSON.parse(config.data)).toEqual(credentials)
+      throw unauthorized(config, 'INVALID_CREDENTIALS')
+    })
+
+    await expect(auth.login(credentials)).rejects.toMatchObject({
+      isAxiosError: true,
+      response: { data: { errorCode: 'INVALID_CREDENTIALS' } },
+    })
+    expect(requestPaths()).toEqual(['/auth/login'])
+    expect(auth.member).toBeNull()
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  it('로그아웃 후 뒤늦게 도착한 로그인 회원 정보로 세션을 복원하지 않는다', async () => {
+    const profileRequest = deferred()
+    adapter.mockImplementationOnce(async (config) => tokenResponse(config, 'login-token'))
+    adapter.mockImplementationOnce(async (config) => {
+      expect(config.headers.get('Authorization')).toBe('Bearer login-token')
+      await profileRequest.promise
+      return success(config, profile)
+    })
+    adapter.mockImplementationOnce(async (config) => response(config, 204))
+
+    const login = expect(auth.login(credentials)).rejects.toMatchObject({ code: 'ERR_CANCELED' })
+    await vi.waitFor(() => expect(requestPaths()).toContain('/members/me'))
+    expect(auth.isAuthenticated).toBe(false)
+    await auth.logout()
+    profileRequest.resolve()
+    await login
+
+    expect(requestPaths()).toEqual(['/auth/login', '/members/me', '/auth/logout'])
+    expect(auth.member).toBeNull()
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  it('동시 401을 한 번만 재발급하고 재발급 중 들어온 요청은 새 토큰을 사용한다', async () => {
+    await signIn()
+    const refresh = deferred()
+    const lateUnauthorized = deferred()
+    const retryTokens: unknown[] = []
+
+    adapter.mockImplementation(async (config) => {
+      if (config.url === '/auth/refresh') {
+        await refresh.promise
+        return tokenResponse(config, 'rotated-token')
+      }
+      const bearer = config.headers.get('Authorization')
+      if (bearer === 'Bearer login-token') {
+        if (config.url === '/late') await lateUnauthorized.promise
+        throw unauthorized(config, 'ACCESS_TOKEN_EXPIRED')
+      }
+      retryTokens.push(bearer)
+      return success(config, profile)
+    })
+
+    const first = apiClient.get('/first')
+    const second = apiClient.get('/second')
+    const late = apiClient.get('/late')
+    await vi.waitFor(() => expect(requestPaths()).toContain('/auth/refresh'))
+    const queued = apiClient.get('/queued')
+    expect(requestPaths()).not.toContain('/queued')
+
+    refresh.resolve()
+    await Promise.all([first, second, queued])
+    lateUnauthorized.resolve()
+    await late
+
+    expect(requestPaths().filter((url) => url === '/auth/refresh')).toHaveLength(1)
+    expect(requestPaths().filter((url) => url === '/queued')).toHaveLength(1)
+    expect(retryTokens).toEqual(Array(4).fill('Bearer rotated-token'))
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  it('재발급이 실패하면 동시 401 요청이 실패하고 세션 만료를 한 번만 알린다', async () => {
+    await signIn()
+    const refresh = deferred()
+    adapter.mockImplementation(async (config) => {
+      if (config.url === '/auth/refresh') {
+        await refresh.promise
+        throw unauthorized(config, 'INVALID_REFRESH_TOKEN')
+      }
+      throw unauthorized(config, 'ACCESS_TOKEN_EXPIRED')
+    })
+
+    const requests = Promise.allSettled([apiClient.get('/first'), apiClient.get('/second')])
+    await vi.waitFor(() => expect(requestPaths()).toContain('/auth/refresh'))
+    refresh.resolve()
+
+    expect((await requests).map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+    expect(requestPaths().filter((url) => url === '/auth/refresh')).toHaveLength(1)
+    expect(auth.member).toBeNull()
+    expect(auth.isAuthenticated).toBe(false)
+    expect(onExpired).toHaveBeenCalledOnce()
+  })
+
+  it('재시도도 401이면 재발급을 반복하지 않고 세션을 초기화한다', async () => {
+    await signIn()
+    adapter.mockImplementation(async (config) => {
+      if (config.url === '/auth/refresh') return tokenResponse(config, 'rotated-token')
+      throw unauthorized(config, 'UNAUTHORIZED')
+    })
+
+    await expect(apiClient.get('/protected')).rejects.toMatchObject({ status: 401 })
+
+    expect(requestPaths().slice(2)).toEqual(['/protected', '/auth/refresh', '/protected'])
+    expect(auth.isAuthenticated).toBe(false)
+    expect(onExpired).toHaveBeenCalledOnce()
+  })
+
+  it('재발급이 진행 중이어도 로컬 세션을 즉시 지우고 마지막 쿠키로 로그아웃한다', async () => {
+    await signIn()
+    const refresh = deferred()
+    adapter.mockImplementation(async (config) => {
+      if (config.url === '/auth/refresh') {
+        await refresh.promise
+        return tokenResponse(config, 'rotated-token')
+      }
+      if (config.url === '/auth/logout') {
+        expect(config.headers.has('Authorization')).toBe(false)
+        return response(config, 204)
+      }
+      throw unauthorized(config, 'ACCESS_TOKEN_EXPIRED')
+    })
+
+    const request = expect(apiClient.get('/protected')).rejects.toMatchObject({ status: 401 })
+    await vi.waitFor(() => expect(requestPaths()).toContain('/auth/refresh'))
+    const logout = auth.logout()
+
+    expect(auth.isAuthenticated).toBe(false)
+    expect(auth.member).toBeNull()
+    expect(requestPaths()).not.toContain('/auth/logout')
+
+    refresh.resolve()
+    await Promise.all([request, logout])
+    expect(requestPaths().slice(2)).toEqual(['/protected', '/auth/refresh', '/auth/logout'])
+    expect(auth.isAuthenticated).toBe(false)
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  it('서버 로그아웃에 실패해도 로컬 세션을 지우고 오류를 전달한다', async () => {
+    await signIn()
+    const failure = new AxiosError('로그아웃 연결 실패')
+    adapter.mockRejectedValueOnce(failure)
+
+    await expect(auth.logout()).rejects.toBe(failure)
+
+    expect(auth.member).toBeNull()
+    expect(auth.isAuthenticated).toBe(false)
+    expect(auth.initialized).toBe(true)
+  })
+
+  it('재발급이 시간 초과되어도 대기 중인 로그아웃을 완료한다', async () => {
+    await signIn()
+    const refresh = deferred()
+    adapter.mockImplementation(async (config) => {
+      if (config.url === '/auth/refresh') {
+        await refresh.promise
+        throw new AxiosError('재발급 시간 초과', AxiosError.ECONNABORTED, config)
+      }
+      if (config.url === '/auth/logout') return response(config, 204)
+      throw unauthorized(config, 'ACCESS_TOKEN_EXPIRED')
+    })
+
+    const request = expect(apiClient.get('/protected')).rejects.toMatchObject({ status: 401 })
+    await vi.waitFor(() => expect(requestPaths()).toContain('/auth/refresh'))
+    const logout = auth.logout()
+    refresh.resolve()
+    await Promise.all([request, logout])
+
+    expect(requestPaths().slice(2)).toEqual(['/protected', '/auth/refresh', '/auth/logout'])
+    expect(auth.isAuthenticated).toBe(false)
+  })
+
+  it('회원가입과 다른 출처에는 Bearer 헤더를 보내지 않고 재발급하지 않는다', async () => {
+    await signIn()
+    adapter.mockImplementation(async (config) => {
+      expect(config.headers.has('Authorization')).toBe(false)
+      if (config.url?.startsWith('https://')) {
+        expect(config.withCredentials).toBe(false)
+        expect(config.headers.has('X-Requested-With')).toBe(false)
+      }
+      throw unauthorized(config, 'UNAUTHORIZED')
+    })
+
+    await expect(apiClient.post('/members')).rejects.toMatchObject({ status: 401 })
+    await expect(apiClient.get('https://external.example/api/v1/members/me')).rejects.toMatchObject(
+      {
+        status: 401,
+      },
+    )
+
+    expect(requestPaths().slice(2)).toEqual([
+      '/members',
+      'https://external.example/api/v1/members/me',
+    ])
+    expect(auth.isAuthenticated).toBe(true)
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+})

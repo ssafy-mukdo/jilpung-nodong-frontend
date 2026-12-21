@@ -5,7 +5,10 @@ import { RouterLink } from 'vue-router'
 <template>
   <main class="home">
     <BrandSignature heading />
-    <RouterLink class="signup" to="/signup">회원가입</RouterLink>
+    <nav class="home-actions" aria-label="계정">
+      <RouterLink class="signup" to="/signup">회원가입</RouterLink>
+      <RouterLink class="login" to="/login">로그인</RouterLink>
+    </nav>
   </main>
 </template>
 <style scoped lang="scss">
@@ -17,22 +20,36 @@ import { RouterLink } from 'vue-router'
   place-items: center;
   background: var(--brand-navy);
 }
-.signup {
+.home-actions {
+  display: grid;
+  gap: var(--space-3);
+  width: min(240px, 90%);
+}
+.signup,
+.login {
   display: grid;
   place-items: center;
   min-height: var(--control-height);
-  width: min(240px, 90%);
-  background: var(--brand-mint);
-  color: var(--text-primary);
   font-weight: 700;
   text-decoration: none;
   border-radius: var(--radius-control);
   transition: background-color var(--motion-fast) var(--motion-ease);
+  &:focus-visible {
+    outline-color: var(--on-brand);
+  }
+}
+.signup {
+  background: var(--brand-mint);
+  color: var(--text-primary);
   &:hover {
     background: var(--selected);
   }
-  &:focus-visible {
-    outline-color: var(--on-brand);
+}
+.login {
+  border: 1px solid var(--on-brand-muted);
+  color: var(--on-brand);
+  &:hover {
+    background: var(--brand-blue);
   }
 }
 </style>

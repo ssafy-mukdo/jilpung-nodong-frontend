@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './fixtures'
 
 test('제목 검증, 대화상자 취소와 적용, 초점 복원', async ({ page }) => {
   await page.goto('/dev/ui')

@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { expect, test } from './fixtures'
 
 async function fillSignup(page: Page) {
   await page.getByLabel('이메일').fill('sample@example.com')
@@ -42,7 +43,7 @@ test('홈에서 가입하고 확인용 비밀번호를 제외한 요청 한 건�
   await page.locator('form').evaluate((form) => (form as HTMLFormElement).requestSubmit())
   respond()
   await expect(page).toHaveURL(/\/login$/)
-  await expect(page.getByRole('heading', { name: '회원가입이 완료됐어요' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: /회원가입.*완료/ })).toBeVisible()
   expect(requests).toBe(1)
 })
 
