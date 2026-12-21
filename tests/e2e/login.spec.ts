@@ -79,6 +79,15 @@ test('실패한 로그인을 알리고 응답 대기 중 중복 제출을 막는
 })
 
 test('로그인 세션을 복원하고 로그아웃 이후에는 보호 경로를 차단한다', async ({ page }) => {
+  await page.route('**/api/v1/chat-rooms?*', (route) =>
+    route.fulfill({
+      json: {
+        success: true,
+        message: 'success',
+        data: { content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 },
+      },
+    }),
+  )
   let refreshes = 0
   let logoutRequests = 0
   const memberTokens: (string | null)[] = []
