@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory } from 'vue-router'
 import * as authApi from '@/api/authApi'
 import * as chatRoomApi from '@/api/chatRoomApi'
+import * as chatMessageApi from '@/api/chatMessageApi'
 import * as memberApi from '@/api/memberApi'
 import { useAuthStore } from '@/stores/authStore'
 import { useChatRoomStore } from '@/stores/chatRoomStore'
@@ -116,6 +117,11 @@ describe('상담방 작업과 경로 변경', () => {
     vi.spyOn(chat, 'getRoom').mockImplementation(async (id) =>
       rooms.find((room) => room.roomId === id)!,
     )
+    vi.spyOn(chatMessageApi, 'listChatMessages').mockResolvedValue({
+      content: [],
+      hasNext: false,
+      nextCursor: null,
+    })
     await router.push('/chat/2')
     await router.push('/chat/1')
     const wrapper = mount(App, {
