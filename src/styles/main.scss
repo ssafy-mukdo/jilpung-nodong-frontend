@@ -1,0 +1,31 @@
+:root {
+  --brand-navy: #184973;
+  --brand-blue: #2f5caa;
+  --brand-teal: #4d9e9b;
+  --motion-fast: 140ms;
+  --motion-normal: 200ms;
+  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  font-family: 'Noto Sans KR Variable', sans-serif;
+  color: #162f46;
+  background: #eff5f9;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-normal: 0ms;
+  }
+}

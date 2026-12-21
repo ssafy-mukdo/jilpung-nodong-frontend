@@ -1,0 +1,54 @@
+{
+  "name": "jilpung-nodong-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^24.15.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run type-check && vite build",
+    "preview": "vite preview",
+    "type-check": "vue-tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "check": "npm run format:check && npm run lint && npm test && npm run build"
+  },
+  "dependencies": {
+    "@fontsource-variable/noto-sans-kr": "^5",
+    "@lucide/vue": "^1.94.0",
+    "axios": "^1",
+    "pinia": "^3",
+    "vue": "^3.5",
+    "vue-router": "^4"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10",
+    "@playwright/test": "^1.55",
+    "@types/node": "^24",
+    "@vitejs/plugin-vue": "^6",
+    "@vue/test-utils": "^2.6.0",
+    "eslint": "^10",
+    "eslint-plugin-vue": "^10",
+    "jsdom": "^26",
+    "prettier": "^3",
+    "sass": "^1.89.0",
+    "typescript": "^5.9",
+    "typescript-eslint": "^8",
+    "vite": "^8",
+    "vitest": "^4.1.12",
+    "vue-tsc": "^3"
+  },
+  "overrides": {
+    "js-beautify": {
+      "glob": "^15.0.9",
+      "editorconfig": {
+        "minimatch": "^11.0.20"
+      }
+    }
+  }
+}
