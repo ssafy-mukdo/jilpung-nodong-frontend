@@ -1,0 +1,49 @@
+:root {
+  --brand-navy: #184973;
+  --brand-blue: #2f5caa;
+  --brand-teal: #4d9e9b;
+  --brand-mint: #9adbd3;
+  --on-brand: #f8fcff;
+  --on-brand-muted: #d1e4f5;
+  --background: #eff5f9;
+  --sidebar: #e3edf4;
+  --surface: #fbfdfe;
+  --selected: #c6e6e5;
+  --selected-text: #176561;
+  --text-primary: #162f46;
+  --text-secondary: #405c71;
+  --text-muted: #536c80;
+  --danger: #a13535;
+  --border: #c6d6e1;
+  --outline: #758a9c;
+  --skeleton: #cddfe9;
+
+  --font-body: 'Noto Sans KR Variable', sans-serif;
+  --type-caption: 0.8125rem;
+  --type-label: 0.9375rem;
+  --type-body: 1rem;
+  --type-title: 1.3125rem;
+  --type-heading: 2.125rem;
+  --leading-body: 1.6875;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius-control: 10px;
+  --radius-panel: 16px;
+  --control-height: 54px;
+  --sidebar-width: 336px;
+  --conversation-width: 844px;
+  --motion-fast: 140ms;
+  --motion-normal: 200ms;
+  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-normal: 0ms;
+  }
+}

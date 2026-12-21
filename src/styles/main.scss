@@ -1,13 +1,13 @@
+@use 'tokens';
+
 :root {
-  --brand-navy: #184973;
-  --brand-blue: #2f5caa;
-  --brand-teal: #4d9e9b;
-  --motion-fast: 140ms;
-  --motion-normal: 200ms;
-  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  font-family: 'Noto Sans KR Variable', sans-serif;
-  color: #162f46;
-  background: #eff5f9;
+  font-family: var(--font-body);
+  color: var(--text-primary);
+  background: var(--background);
+  accent-color: var(--brand-blue);
+  line-height: var(--leading-body);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 *,
 *::before,
@@ -23,9 +23,15 @@ textarea,
 select {
   font: inherit;
 }
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --motion-fast: 0ms;
-    --motion-normal: 0ms;
-  }
+input,
+textarea {
+  caret-color: var(--brand-blue);
+}
+:focus-visible {
+  outline: 2px solid var(--brand-blue);
+  outline-offset: 3px;
+}
+::selection {
+  color: var(--selected-text);
+  background: var(--selected);
 }
