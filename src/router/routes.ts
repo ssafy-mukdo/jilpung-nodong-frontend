@@ -1,6 +1,8 @@
 import type { RouteRecordRaw } from 'vue-router'
 import HomePage from '@/pages/home/HomePage.vue'
 
+const loadChatPage = () => import('@/pages/chat/ChatPage.vue')
+
 export const routes: RouteRecordRaw[] = [
   { path: '/', name: 'home', component: HomePage, meta: { guestOnly: true } },
   {
@@ -18,7 +20,13 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/chat',
     name: 'chat',
-    component: () => import('@/pages/chat/ChatPage.vue'),
+    component: loadChatPage,
+    meta: { requiresAuth: true },
+  },
+  {
+    path: '/chat/:roomId',
+    name: 'chat-room',
+    component: loadChatPage,
     meta: { requiresAuth: true },
   },
 ]

@@ -1,18 +1,232 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
-import BrandSignature from '@/components/common/BrandSignature.vue'
+import { ArrowLeft, MessageCircle, Pencil, Trash2 } from '@lucide/vue'
+import { isAxiosError, isCancel } from 'axios'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDialog from '@/components/ui/BaseDialog.vue'
+import BaseInput from '@/components/ui/BaseInput.vue'
+import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
 import { useAuthStore } from '@/stores/authStore'
+import { useChatRoomStore } from '@/stores/chatRoomStore'
+import { CHAT_ROOM_TITLE_MAX_LENGTH } from '@/types/chatRoom'
+import ChatSidebar from './components/ChatSidebar.vue'
 
 const auth = useAuthStore()
+const chat = useChatRoomStore()
+const route = useRoute()
 const router = useRouter()
-const pending = ref(false)
+
+const roomParam = computed(() => route.params.roomId)
+const roomId = computed(() => {
+  const value = roomParam.value
+  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) return undefined
+  const parsed = Number(value)
+  return Number.isSafeInteger(parsed) ? parsed : undefined
+})
+const isRoomRoute = computed(() => route.name === 'chat-room')
+const room = computed(() =>
+  roomId.value === undefined ? undefined : chat.roomDetails[roomId.value],
+)
+const showList = ref(false)
+const roomHeading = useTemplateRef<globalThis.HTMLElement>('roomHeading')
+const sidebar = useTemplateRef<InstanceType<typeof ChatSidebar>>('sidebar')
+const loadingDetail = ref(false)
+const detailError = ref('')
+const canRetryDetail = ref(false)
+const reloadDetail = ref(0)
+const logoutPending = ref(false)
+
+type RoomAction = 'create' | 'rename' | 'delete'
+type DialogAction =
+  { kind: 'create' } | { kind: 'rename' | 'delete'; roomId: number; roomTitle: string }
+
+const action = ref<DialogAction | null>(null)
+const dialogOpen = ref(false)
+const titleDraft = ref('')
+const actionError = ref('')
+const actionUnavailable = ref(false)
+const isSubmitting = ref(false)
+let actionGeneration = 0
+onBeforeUnmount(() => {
+  actionGeneration += 1
+})
+const dialogTitle = computed(() => {
+  if (action.value?.kind === 'create') return '새 상담방을 만들까요?'
+  if (action.value?.kind === 'rename') return '상담 제목 변경'
+  return '상담방을 삭제할까요?'
+})
+const headline = computed(() => {
+  if (!isRoomRoute.value) return '상담 내역'
+  if (room.value && !loadingDetail.value && !detailError.value) return room.value.title
+  return '상담방'
+})
+
+onMounted(() => {
+  void chat.loadRooms()
+})
+
+watch(
+  [isRoomRoute, roomParam, reloadDetail],
+  async ([hasRoom], _, onCleanup) => {
+    let current = true
+    onCleanup(() => {
+      current = false
+    })
+
+    detailError.value = ''
+    canRetryDetail.value = false
+    loadingDetail.value = false
+    if (!hasRoom) return
+
+    const id = roomId.value
+    if (id === undefined) {
+      detailError.value = '상담방 주소를 확인해 주세요.'
+      return
+    }
+
+    loadingDetail.value = true
+    try {
+      await chat.getRoom(id)
+    } catch (error) {
+      if (!current || isCancel(error)) return
+      const accessError = roomAccessError(error)
+      canRetryDetail.value = !accessError
+      detailError.value = accessError || '상담방을 불러오지 못했습니다.'
+    } finally {
+      if (current) loadingDetail.value = false
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  [isRoomRoute, roomParam],
+  () => {
+    actionGeneration += 1
+    showList.value = false
+    dialogOpen.value = false
+    action.value = null
+    actionError.value = ''
+    actionUnavailable.value = false
+    void focusNarrowHeading()
+  },
+  { flush: 'sync' },
+)
+
+function roomAccessError(error: unknown) {
+  if (!isAxiosError(error)) return ''
+  if (error.response?.status === 403) return '이 상담방에 접근할 권한이 없습니다.'
+  if (error.response?.status === 404) return '상담방을 찾을 수 없습니다.'
+  return ''
+}
+
+async function focusNarrowHeading() {
+  if (!globalThis.matchMedia?.('(max-width: 720px)').matches) return
+  await nextTick()
+  if (isRoomRoute.value) roomHeading.value?.focus({ preventScroll: true })
+  else sidebar.value?.focusHeading()
+}
+
+function showSelectedRoom(selectedId?: number) {
+  if (!isRoomRoute.value || (selectedId !== undefined && selectedId !== roomId.value)) return
+  showList.value = false
+  void focusNarrowHeading()
+}
+
+async function showRoomList() {
+  showList.value = true
+  await nextTick()
+  // The sidebar return button stays available even when a deep-linked room is not on this page.
+  sidebar.value?.focusReturn()
+}
+
+function openAction(nextAction: RoomAction) {
+  if (isSubmitting.value) return
+  if (nextAction === 'create') {
+    action.value = { kind: 'create' }
+  } else {
+    const selected = room.value
+    if (!selected) return
+    action.value = { kind: nextAction, roomId: selected.roomId, roomTitle: selected.title }
+    if (nextAction === 'rename') titleDraft.value = selected.title
+  }
+  actionError.value = ''
+  actionUnavailable.value = false
+  dialogOpen.value = true
+}
+
+async function closeAction() {
+  if (isSubmitting.value) return
+  dialogOpen.value = false
+  if (actionUnavailable.value) {
+    await nextTick()
+    roomHeading.value?.focus({ preventScroll: true })
+  }
+}
+
+async function submitAction() {
+  const operation = action.value
+  if (!operation || !dialogOpen.value || isSubmitting.value || actionUnavailable.value) return
+
+  const title = titleDraft.value.trim()
+  if (operation.kind === 'rename' && (!title || title.length > CHAT_ROOM_TITLE_MAX_LENGTH)) {
+    actionError.value = '상담 제목을 1~100자로 입력해 주세요.'
+    return
+  }
+
+  const generation = actionGeneration
+  const isCurrentAction = () =>
+    generation === actionGeneration && action.value === operation && dialogOpen.value
+  isSubmitting.value = true
+  actionError.value = ''
+
+  try {
+    if (operation.kind === 'create') {
+      const created = await chat.createRoom()
+      if (isCurrentAction()) {
+        dialogOpen.value = false
+        await router.push({ name: 'chat-room', params: { roomId: created.roomId } })
+      }
+    } else if (operation.kind === 'rename') {
+      await chat.renameRoom(operation.roomId, title)
+      if (isCurrentAction()) dialogOpen.value = false
+    } else {
+      await chat.deleteRoom(operation.roomId)
+      if (isCurrentAction()) {
+        dialogOpen.value = false
+        await router.replace({ name: 'chat' })
+        await nextTick()
+        if (globalThis.matchMedia?.('(max-width: 720px)').matches) {
+          sidebar.value?.focusHeading()
+        } else {
+          roomHeading.value?.focus({ preventScroll: true })
+        }
+      }
+    }
+  } catch (error) {
+    if (isCancel(error) || !isCurrentAction()) return
+    const fallback = {
+      create: '상담방을 만들지 못했습니다. 다시 시도해 주세요.',
+      rename: '제목을 저장하지 못했습니다. 다시 시도해 주세요.',
+      delete: '상담방을 삭제하지 못했습니다. 다시 시도해 주세요.',
+    }
+    const accessError = roomAccessError(error)
+    actionError.value = accessError || fallback[operation.kind]
+    if (accessError && operation.kind !== 'create') {
+      actionUnavailable.value = true
+      detailError.value = accessError
+      canRetryDetail.value = false
+    }
+  } finally {
+    isSubmitting.value = false
+  }
+}
 
 async function handleLogout() {
-  if (pending.value) return
+  if (logoutPending.value) return
 
-  pending.value = true
+  logoutPending.value = true
   let logoutFailed = false
   try {
     await auth.logout()
@@ -23,70 +237,322 @@ async function handleLogout() {
   try {
     await router.replace({ name: 'login', state: { logoutFailed } })
   } finally {
-    pending.value = false
+    logoutPending.value = false
   }
 }
 </script>
 
 <template>
-  <div class="chat">
-    <header class="chat-header">
-      <BrandSignature compact />
-      <div class="chat-account">
-        <span>{{ auth.member?.nickname }}</span>
-        <BaseButton variant="secondary" :loading="pending" @click="handleLogout">
-          로그아웃
-        </BaseButton>
-      </div>
-    </header>
+  <div class="chat" :class="{ 'chat--list': !isRoomRoute || showList }">
+    <ChatSidebar
+      ref="sidebar"
+      class="chat__sidebar"
+      :can-return-to-room="isRoomRoute && showList"
+      :logout-pending="logoutPending"
+      :mutation-pending="isSubmitting"
+      @create="openAction('create')"
+      @logout="handleLogout"
+      @select="showSelectedRoom"
+    />
 
-    <main class="chat-content">
-      <h1>상담 내역</h1>
-      <p>상담 내역 조회 기능을 준비하고 있습니다.</p>
+    <main class="chat__main" aria-labelledby="chat-heading">
+      <header class="chat__header">
+        <button
+          v-if="isRoomRoute"
+          type="button"
+          class="chat__icon chat__back"
+          aria-label="상담 목록"
+          @click="showRoomList"
+        >
+          <ArrowLeft :size="22" aria-hidden="true" />
+        </button>
+        <h1 id="chat-heading" ref="roomHeading" tabindex="-1" :title="headline">
+          {{ headline }}
+        </h1>
+        <div v-if="room && !loadingDetail && !detailError" class="chat__tools">
+          <button
+            type="button"
+            class="chat__icon"
+            aria-label="제목 변경"
+            title="제목 변경"
+            :disabled="isSubmitting"
+            @click="openAction('rename')"
+          >
+            <Pencil :size="19" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            class="chat__icon"
+            aria-label="상담 삭제"
+            title="상담 삭제"
+            :disabled="isSubmitting"
+            @click="openAction('delete')"
+          >
+            <Trash2 :size="19" aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+
+      <p v-if="loadingDetail" class="chat-sr-only" role="status">상담방을 불러오는 중입니다.</p>
+      <section class="chat__content" :aria-busy="loadingDetail">
+        <div v-if="loadingDetail" class="chat__detail-skeleton" aria-hidden="true">
+          <BaseSkeleton width="48px" height="48px" radius="50%" />
+          <BaseSkeleton width="144px" height="20px" />
+        </div>
+
+        <div v-else-if="detailError" class="chat__state">
+          <MessageCircle :size="28" aria-hidden="true" />
+          <h2 role="alert">{{ detailError }}</h2>
+          <div class="chat__state-actions">
+            <BaseButton v-if="canRetryDetail" variant="secondary" @click="reloadDetail += 1">
+              다시 시도
+            </BaseButton>
+            <RouterLink :to="{ name: 'chat' }">상담 목록으로</RouterLink>
+          </div>
+        </div>
+
+        <div v-else-if="room" class="chat__state">
+          <MessageCircle :size="28" aria-hidden="true" />
+          <p>이 상담방의 대화 내역은 준비 중입니다.</p>
+        </div>
+
+        <div v-else class="chat__state">
+          <MessageCircle :size="28" aria-hidden="true" />
+          <h2>상담을 선택해 주세요</h2>
+          <p>왼쪽 목록에서 이전 상담을 열거나 새 상담방을 만들 수 있습니다.</p>
+        </div>
+      </section>
     </main>
+
+    <BaseDialog :model-value="dialogOpen" :title="dialogTitle" @update:model-value="closeAction">
+      <form v-if="action" class="chat__dialog" @submit.prevent="submitAction">
+        <p v-if="action.kind === 'create'">새 상담방이 내 상담 목록에 추가됩니다.</p>
+        <BaseInput
+          v-else-if="action.kind === 'rename'"
+          v-model="titleDraft"
+          label="상담 제목"
+          :maxlength="CHAT_ROOM_TITLE_MAX_LENGTH"
+          :error="actionError"
+          :readonly="isSubmitting || actionUnavailable"
+          autocomplete="off"
+          autofocus
+        />
+        <p v-else>
+          <strong>{{ action.roomTitle }}</strong> 상담방과 대화가 삭제됩니다.
+        </p>
+
+        <p v-if="actionError && action.kind !== 'rename'" class="chat__dialog-error" role="alert">
+          {{ actionError }}
+        </p>
+
+        <div class="chat__dialog-actions">
+          <BaseButton variant="secondary" :disabled="isSubmitting" @click="closeAction">
+            취소
+          </BaseButton>
+          <BaseButton
+            type="submit"
+            :variant="action.kind === 'delete' ? 'danger' : 'primary'"
+            :loading="isSubmitting"
+            :disabled="actionUnavailable"
+          >
+            {{ action.kind === 'create' ? '만들기' : action.kind === 'rename' ? '저장' : '삭제' }}
+          </BaseButton>
+        </div>
+      </form>
+    </BaseDialog>
   </div>
 </template>
 
 <style scoped lang="scss">
 .chat {
-  min-height: 100dvh;
-  background-color: var(--background);
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  block-size: 100dvh;
+  background: var(--background);
 }
 
-.chat-header {
+.chat__main {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-6);
-  padding: var(--space-3) clamp(var(--space-5), 5vw, 80px);
-  border-bottom: 1px solid var(--border);
-  background-color: var(--sidebar);
+  min-inline-size: 0;
+  min-block-size: 0;
+  flex-direction: column;
 }
 
-.chat-account {
+.chat__header {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3) var(--space-4);
-  color: var(--brand-navy);
-  font-size: var(--type-label);
-}
-
-.chat-content {
-  max-inline-size: calc(var(--conversation-width) + 2 * var(--space-5));
-  margin-inline: auto;
-  padding: clamp(var(--space-8), 7vw, 88px) var(--space-5) var(--space-8);
+  gap: var(--space-2);
+  min-block-size: 85px;
+  padding: var(--space-3) 26px var(--space-3) 38px;
+  border-block-end: 1px solid var(--border);
+  background: var(--surface);
 
   h1 {
-    margin: 0 0 var(--space-3);
-    font-size: var(--type-heading);
+    min-inline-size: 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--type-title);
+    line-height: 1.4;
+  }
+}
+
+.chat__tools {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  margin-inline-start: auto;
+}
+
+.chat__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
+
+  &:hover:not(:disabled) {
+    color: var(--brand-navy);
+    background: var(--sidebar);
+  }
+
+  &:disabled {
+    color: var(--text-muted);
+    cursor: progress;
+  }
+}
+
+.chat__back {
+  display: none;
+}
+
+.chat__content {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-block-size: 0;
+  overflow: auto;
+  inline-size: min(100%, calc(var(--conversation-width) + var(--space-5) * 2));
+  margin-inline: auto;
+  padding: var(--space-6) var(--space-5);
+}
+
+.chat__state,
+.chat__detail-skeleton {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.chat__state {
+  svg {
+    box-sizing: content-box;
+    padding: 10px;
+    border-radius: 50%;
+    color: var(--brand-navy);
+    background: var(--sidebar);
+  }
+
+  h2 {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: var(--type-title);
+    font-weight: 700;
     line-height: 1.4;
   }
 
   p {
     margin: 0;
-    color: var(--text-secondary);
+  }
+}
+
+.chat__state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2) var(--space-4);
+
+  .base-button {
+    --control-height: 44px;
+  }
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 44px;
+    color: var(--brand-navy);
+    text-underline-offset: 0.2em;
+  }
+}
+
+.chat__dialog {
+  display: grid;
+  gap: var(--space-5);
+
+  p {
+    margin: 0;
+  }
+}
+
+.chat__dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.chat__dialog-error {
+  color: var(--danger);
+  font-size: var(--type-label);
+}
+
+.chat-sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .chat {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chat__sidebar,
+  .chat--list .chat__main {
+    display: none;
+  }
+
+  .chat--list .chat__sidebar {
+    display: flex;
+  }
+
+  .chat__back {
+    display: grid;
+  }
+
+  .chat__header {
+    min-block-size: 68px;
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .chat__header h1 {
+    font-size: 1.125rem;
   }
 }
 </style>
