@@ -11,6 +11,8 @@ import { useAuthStore } from '@/stores/authStore'
 import { useChatRoomStore } from '@/stores/chatRoomStore'
 import { CHAT_ROOM_TITLE_MAX_LENGTH } from '@/types/chatRoom'
 import ChatSidebar from './components/ChatSidebar.vue'
+import ChatConversation from './components/ChatConversation.vue'
+import { clearDrafts } from './drafts'
 
 const auth = useAuthStore()
 const chat = useChatRoomStore()
@@ -36,6 +38,7 @@ const detailError = ref('')
 const canRetryDetail = ref(false)
 const reloadDetail = ref(0)
 const logoutPending = ref(false)
+watch(() => auth.member?.memberId, clearDrafts)
 
 type RoomAction = 'create' | 'rename' | 'delete'
 type DialogAction =
@@ -294,7 +297,8 @@ async function handleLogout() {
       </header>
 
       <p v-if="loadingDetail" class="chat-sr-only" role="status">상담방을 불러오는 중입니다.</p>
-      <section class="chat__content" :aria-busy="loadingDetail">
+      <ChatConversation v-if="room && roomId && !loadingDetail && !detailError" :room-id="roomId" />
+      <section v-else class="chat__content" :aria-busy="loadingDetail">
         <div v-if="loadingDetail" class="chat__detail-skeleton" aria-hidden="true">
           <BaseSkeleton width="48px" height="48px" radius="50%" />
           <BaseSkeleton width="144px" height="20px" />
@@ -309,11 +313,6 @@ async function handleLogout() {
             </BaseButton>
             <RouterLink :to="{ name: 'chat' }">상담 목록으로</RouterLink>
           </div>
-        </div>
-
-        <div v-else-if="room" class="chat__state">
-          <MessageCircle :size="28" aria-hidden="true" />
-          <p>이 상담방의 대화 내역은 준비 중입니다.</p>
         </div>
 
         <div v-else class="chat__state">

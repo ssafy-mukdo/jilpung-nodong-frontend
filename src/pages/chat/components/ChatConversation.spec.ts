@@ -1,0 +1,140 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
+import ChatConversation from './ChatConversation.vue'
+import { clearDrafts } from '../drafts'
+import { useAuthStore } from '@/stores/authStore'
+
+const state = vi.hoisted(() => ({ current: null as unknown }))
+vi.mock('../composables/useChatMessages', () => ({ useChatMessages: () => state.current }))
+
+function setup() {
+  const pinia = createPinia()
+  const wrapper = mount(ChatConversation, {
+    props: { roomId: 1 },
+    attachTo: document.body,
+    global: { plugins: [pinia], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+  })
+  return { wrapper, auth: useAuthStore(pinia) }
+}
+const message = (id: number, role: 'USER' | 'ASSISTANT') => ({
+  messageId: id,
+  roomId: 1,
+  replyToMessageId: null,
+  messageRole: role,
+  content: '<script>긴 URL https://example.test/' + '경로'.repeat(80) + '\n줄바꿈</script>',
+  sources:
+    role === 'ASSISTANT'
+      ? [{ type: 'LAW', id: 1, title: '근로기준법', docNo: '제1조', answeredAt: null }]
+      : [],
+  createdAt: '2026-12-21T06:00:00Z',
+})
+function history() {
+  return {
+    messages: ref([message(1, 'USER'), message(2, 'ASSISTANT')]),
+    isLoading: ref(false),
+    isLoadingMore: ref(false),
+    hasLoaded: ref(true),
+    hasMore: ref(true),
+    error: ref<string | null>(null),
+    errorStatus: ref<number | null>(null),
+    retry: vi.fn(),
+    loadMore: vi.fn(),
+  }
+}
+beforeEach(() => {
+  clearDrafts()
+  state.current = history()
+})
+
+describe('대화 상세', () => {
+  it('일반 텍스트와 날짜·시각을 표시하고 출처를 닫아도 버튼 초점을 유지한다', async () => {
+    const { wrapper } = setup()
+    expect(wrapper.findAll('article')).toHaveLength(2)
+    expect(wrapper.find('script').exists()).toBe(false)
+    expect(wrapper.findAll('time')).toHaveLength(2)
+    expect(wrapper.findAll('.conversation__date')).toHaveLength(1)
+    const toggle = wrapper.get('.message__sources-toggle')
+    ;(toggle.element as globalThis.HTMLButtonElement).focus()
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('.message__sources').text()).toContain('근로기준법')
+    await toggle.trigger('click')
+    expect(wrapper.find('.message__sources').exists()).toBe(false)
+    expect(document.activeElement).toBe(toggle.element)
+    expect(wrapper.get('[aria-label="질문 전송"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('방별 메모리 초안을 복원하고 세션 변경 시 삭제한다', async () => {
+    const { wrapper, auth } = setup()
+    await wrapper.get('textarea').setValue('첫 방 초안')
+    await wrapper.setProps({ roomId: 2 })
+    expect((wrapper.get('textarea').element as globalThis.HTMLTextAreaElement).value).toBe('')
+    await wrapper.get('textarea').setValue('다른 방 초안')
+    await wrapper.setProps({ roomId: 1 })
+    expect((wrapper.get('textarea').element as globalThis.HTMLTextAreaElement).value).toBe(
+      '첫 방 초안',
+    )
+    expect(wrapper.get('textarea').attributes('maxlength')).toBe('2000')
+    auth.member = {
+      memberId: 99,
+      email: 'new@example.test',
+      nickname: '새 사용자',
+      memberRole: 'USER',
+    }
+    await flushPromises()
+    expect((wrapper.get('textarea').element as globalThis.HTMLTextAreaElement).value).toBe('')
+    wrapper.unmount()
+  })
+
+  it('과거 메시지를 추가할 때 높이 차만큼 읽던 위치를 유지한다', async () => {
+    const current = state.current as ReturnType<typeof history>
+    const { wrapper } = setup()
+    const element = wrapper.get('[aria-label="대화 내역"]').element as globalThis.HTMLElement
+    let height = 500
+    Object.defineProperty(element, 'scrollHeight', { get: () => height })
+    element.scrollTop = 90
+    current.loadMore.mockImplementation(async () => {
+      height = 800
+      current.messages.value.unshift(message(3, 'USER'))
+    })
+    await wrapper.get('.conversation__older button').trigger('click')
+    await flushPromises()
+    expect(element.scrollTop).toBe(390)
+    wrapper.unmount()
+  })
+
+  it('최초 조회 완료 시 최신 위치로 이동하고 빈 대화를 안내한다', async () => {
+    const current = state.current as ReturnType<typeof history>
+    current.hasLoaded.value = false
+    current.isLoading.value = true
+    const { wrapper } = setup()
+    const element = wrapper.get('[aria-label="대화 내역"]').element as globalThis.HTMLElement
+    Object.defineProperty(element, 'scrollHeight', { value: 900 })
+    expect(wrapper.get('[aria-label="대화 내역"]').attributes('aria-busy')).toBe('true')
+    current.hasLoaded.value = true
+    await flushPromises()
+    expect(element.scrollTop).toBe(0)
+    current.isLoading.value = false
+    await flushPromises()
+    expect(element.scrollTop).toBe(900)
+    current.messages.value = []
+    await flushPromises()
+    expect(wrapper.text()).toContain('아직 대화가 없습니다')
+    wrapper.unmount()
+  })
+
+  it.each([403, 404])('%s 메시지 오류에서 목록 복귀만 제공한다', async (status) => {
+    const current = state.current as ReturnType<typeof history>
+    current.hasLoaded.value = false
+    current.error.value = '대화에 접근할 수 없습니다.'
+    current.errorStatus.value = status
+    const { wrapper } = setup()
+    expect(wrapper.get('[role="alert"]').text()).toContain('접근')
+    expect(wrapper.text()).toContain('상담 목록으로')
+    expect(wrapper.find('.conversation__state button').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})

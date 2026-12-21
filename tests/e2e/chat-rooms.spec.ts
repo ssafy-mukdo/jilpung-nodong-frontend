@@ -43,7 +43,10 @@ async function mockRooms(page: Page, initialRooms: ReturnType<typeof room>[]) {
     expect(request.headers()['authorization']).toBe('Bearer test-access')
     requests.push(`${method} ${url.pathname}${url.search}`)
 
-    if (failedMethods.delete(method)) {
+    if (method === 'GET' && url.pathname.endsWith('/messages')) {
+      expect(url.searchParams.get('size')).toBe('20')
+      await route.fulfill({ json: success({ content: [], hasNext: false, nextCursor: null }) })
+    } else if (failedMethods.delete(method)) {
       await route.fulfill({
         status: 500,
         json: { success: false, message: '요청을 처리할 수 없습니다.' },
