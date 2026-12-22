@@ -47,7 +47,11 @@ export const routes: RouteRecordRaw[] = [
 ]
 
 if (import.meta.env.DEV) {
-  routes.push({ path: '/dev/admin', name: 'admin-preview', component: loadAdminPage })
+  routes.push({
+    path: '/dev/admin',
+    name: 'admin-preview',
+    component: () => import('@/pages/admin/AdminPreviewPage.vue'),
+  })
   routes.push({
     path: '/dev/ui',
     name: 'ui-preview',

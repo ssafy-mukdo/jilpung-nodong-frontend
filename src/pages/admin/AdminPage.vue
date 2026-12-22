@@ -1,22 +1,18 @@
 <script setup lang="ts">
 import { ArrowLeft, BarChart3, ChevronDown, ChevronUp, Info, RefreshCw } from '@lucide/vue'
 import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import BrandSignature from '@/components/common/BrandSignature.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
+import type { AdminMetricsProvider } from '@/types/adminMetrics'
 import { useAdminMetrics } from './composables/useAdminMetrics'
 
+// 값을 주지 않으면 실제 API를 조회한다. 개발용 미리보기만 mock을 넘긴다.
+const props = defineProps<{ provider?: AdminMetricsProvider }>()
 const route = useRoute()
+const router = useRouter()
 const preview = computed(() => route.name === 'admin-preview')
-const scenarioValue = route.query.scenario ?? route.query.mockError
-const scenario =
-  scenarioValue === 'error' ||
-  scenarioValue === 'empty' ||
-  scenarioValue === 'null' ||
-  scenarioValue === 'loading'
-    ? scenarioValue
-    : 'default'
 const {
   summary,
   requests,
@@ -29,22 +25,27 @@ const {
   loadingMore,
   summaryError,
   requestsError,
+  forbidden,
   periodError,
   hasMore,
   faqRatio,
   refresh,
   loadMore,
-} = useAdminMetrics({ scenario })
+} = useAdminMetrics({ provider: props.provider })
 const expanded = ref<Set<string>>(new Set())
 const heading = useTemplateRef<globalThis.HTMLElement>('heading')
 onMounted(() => heading.value?.focus({ preventScroll: true }))
 watch([from, to, status, responseType], () => {
   expanded.value = new Set()
 })
+// 화면을 연 뒤 관리자 권한이 회수되면 권한 안내로 바꾼다.
+watch(forbidden, (value) => {
+  if (value) void router.replace({ name: 'forbidden' })
+})
 const number = (value: number | null | undefined) =>
-  value == null ? '미측정' : new Intl.NumberFormat('ko-KR').format(value)
+  value == null ? 'N/A' : new Intl.NumberFormat('ko-KR').format(value)
 const duration = (value: number | null | undefined) =>
-  value == null ? '미측정' : `${number(value)} ms`
+  value == null ? 'N/A' : `${number(value)} ms`
 const ratio = computed(() =>
   faqRatio.value == null ? '산출 불가' : `${(faqRatio.value * 100).toFixed(1)}%`,
 )
@@ -136,7 +137,7 @@ function toggle(id: string | number) {
           ><RefreshCw :size="17" aria-hidden="true" />새로고침</BaseButton
         >
       </header>
-      <p class="admin-notice">
+      <p v-if="preview" class="admin-notice">
         <Info :size="18" aria-hidden="true" /><span
           ><strong>모의 데이터</strong> · 실제 운영 지표가 아닙니다. 백엔드 연결 없이
           동작합니다.</span
@@ -310,7 +311,7 @@ function toggle(id: string | number) {
                           >{{ statusLabels[request.status] ?? request.status }}</span
                         >
                       </td>
-                      <td>{{ request.responseType ?? '미측정' }}</td>
+                      <td>{{ request.responseType ?? 'N/A' }}</td>
                       <td>{{ duration(request.latencyMs) }}</td>
                       <td>
                         <button
@@ -341,7 +342,7 @@ function toggle(id: string | number) {
                             <dd>
                               {{
                                 request.faqSimilarity == null
-                                  ? '미측정'
+                                  ? 'N/A'
                                   : request.faqSimilarity.toFixed(4)
                               }}
                             </dd>
@@ -351,7 +352,7 @@ function toggle(id: string | number) {
                             <dd>
                               {{
                                 request.jevResult == null
-                                  ? '미측정'
+                                  ? 'N/A'
                                   : (jevLabels[request.jevResult] ?? request.jevResult)
                               }}
                             </dd>
@@ -374,7 +375,7 @@ function toggle(id: string | number) {
                           </div>
                           <div>
                             <dt>오류 코드</dt>
-                            <dd>{{ request.errorCode ?? '미측정' }}</dd>
+                            <dd>{{ request.errorCode ?? 'N/A' }}</dd>
                           </div>
                           <div class="admin-detail__model">
                             <dt>모델별 사용량</dt>
@@ -385,14 +386,16 @@ function toggle(id: string | number) {
                                   :key="index"
                                   class="admin-model-call"
                                 >
-                                  <strong>{{ call.model ?? '모델 미측정' }}</strong>
+                                  <strong>{{ call.model ?? '모델 N/A' }}</strong>
                                   <span
                                     >입력 {{ number(call.inputTokens) }} · 출력
                                     {{ number(call.outputTokens) }}</span
                                   >
                                 </div>
                               </template>
-                              <span v-else>미측정</span>
+                              <span v-else>{{
+                                request.modelUsage === null ? 'N/A' : '호출 없음'
+                              }}</span>
                             </dd>
                           </div>
                         </dl>
@@ -425,7 +428,8 @@ function toggle(id: string | number) {
           </template>
         </div>
         <p class="admin-hint admin-requests__note">
-          미측정은 수집되지 않은 값입니다. 질문·답변 원문과 회원·상담방 정보는 제공하지 않습니다.
+          N/A는 수집되지 않았거나 해당 없는 값입니다. 질문·답변 원문과 회원·상담방 정보는 제공하지
+          않습니다.
         </p>
       </section>
     </main>
