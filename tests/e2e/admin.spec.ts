@@ -1,67 +1,24 @@
 import type { Page } from '@playwright/test'
 import {
+  details,
   emptySummary,
-  errorResponses,
   faqRow,
   llmRow,
   llmRowCursor,
-  requestsPage,
+  measured,
+  mockMetrics,
+  mockSession,
+  onePage,
   runningRow,
   summary,
 } from './adminMetricsFixtures'
 import { expect, test } from './fixtures'
 
 const now = new Date('2026-12-21T03:00:00Z')
-const success = (data: unknown) => ({ success: true, message: 'success', data })
 
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(now)
 })
-
-async function mockSession(page: Page, role: 'ADMIN' | 'USER' = 'ADMIN') {
-  const unexpectedRequests: string[] = []
-  await page.route('**/api/v1/**', async (route) => {
-    const request = route.request()
-    const url = new URL(request.url())
-    const query = Object.fromEntries(url.searchParams)
-    const key = `${request.method()} ${url.pathname}`
-    if (key === 'POST /api/v1/auth/refresh') {
-      await route.fulfill({
-        json: success({ accessToken: 'admin-test-access', tokenType: 'Bearer', expiresIn: 1800 }),
-      })
-    } else if (key === 'GET /api/v1/members/me') {
-      expect(request.headers()['authorization']).toBe('Bearer admin-test-access')
-      await route.fulfill({
-        json: success({
-          memberId: 1,
-          email: 'admin@example.test',
-          nickname: '운영 관리자',
-          memberRole: role,
-        }),
-      })
-    } else if (key === 'GET /api/v1/chat-rooms') {
-      await route.fulfill({
-        json: success({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 }),
-      })
-    } else if (role === 'ADMIN' && key === 'GET /api/v1/admin/metrics/summary') {
-      expect(request.headers()['authorization']).toBe('Bearer admin-test-access')
-      await route.fulfill({ json: success(summary) })
-    } else if (
-      role === 'ADMIN' &&
-      key === 'GET /api/v1/admin/metrics/requests' &&
-      requestsPage(query)
-    ) {
-      expect(request.headers()['authorization']).toBe('Bearer admin-test-access')
-      await route.fulfill({ json: success(requestsPage(query)) })
-    } else {
-      unexpectedRequests.push(key)
-      await route.abort()
-    }
-  })
-  return unexpectedRequests
-}
-
-const details = (page: Page) => page.getByRole('button', { name: /^요청 .+ 상세 보기$/ })
 
 async function expectNoOverflow(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -227,34 +184,6 @@ test('로딩 상태를 알리고 완료 후 요청을 표시한다', async ({ pa
   await expect(summary).toHaveAttribute('aria-busy', 'false')
   await expect(details(page)).toHaveCount(20)
 })
-
-const onePage = { content: [llmRow], hasNext: false, nextCursor: null }
-
-type MetricsKind = 'summary' | 'requests'
-type MetricsReply = { data: unknown } | { status: number } | 'network'
-
-const measured = (kind: MetricsKind): MetricsReply => ({
-  data: kind === 'summary' ? summary : onePage,
-})
-
-// mockSession 뒤에 등록해 지표 응답을 바꾸고, 받은 요청 주소를 순서대로 남긴다.
-async function mockMetrics(
-  page: Page,
-  reply: (kind: MetricsKind, url: URL, count: number) => MetricsReply = measured,
-) {
-  const urls: Record<MetricsKind, URL[]> = { summary: [], requests: [] }
-  await page.route('**/api/v1/admin/metrics/**', async (route) => {
-    const url = new URL(route.request().url())
-    const kind: MetricsKind = url.pathname.endsWith('/summary') ? 'summary' : 'requests'
-    urls[kind].push(url)
-    const result = reply(kind, url, urls[kind].length)
-    if (result === 'network') await route.abort('failed')
-    else if ('status' in result)
-      await route.fulfill({ status: result.status, json: errorResponses[result.status] })
-    else await route.fulfill({ json: success(result.data) })
-  })
-  return urls
-}
 
 const field = (page: Page, list: string, term: RegExp) =>
   page

@@ -5,6 +5,7 @@ import * as chatRoomApi from '@/api/chatRoomApi'
 import type { ErrorResponse } from '@/types/api'
 import type { ChatRoom } from '@/types/chatRoom'
 import { useAuthStore } from './authStore'
+import { clearDrafts } from './chatDrafts'
 
 const pageSize = 20
 const listFailure = '채팅방 목록을 불러오지 못했습니다. 다시 시도해 주세요.'
@@ -95,6 +96,8 @@ export const useChatRoomStore = defineStore('chatRoom', () => {
     () => auth.member,
     () => {
       abortSession()
+      // Cleared here, not by a screen: a session can also end while no chat screen is mounted.
+      clearDrafts()
       session = new AbortController()
       rooms.value = []
       roomDetails.value = {}

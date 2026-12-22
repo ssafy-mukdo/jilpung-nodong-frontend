@@ -1,4 +1,4 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 import BaseDialog from './BaseDialog.vue'
@@ -105,6 +105,47 @@ describe('BaseDialog', () => {
 
     expect(cancel.defaultPrevented).toBe(true)
     expect(wrapper.vm.open).toBe(false)
+    expect(dialog.element.open).toBe(false)
+    expect(document.activeElement).toBe(opener.element)
+  })
+
+  it('브라우저에서 닫혔는데 부모가 닫기를 거부하면 다시 열어 모델과 맞춘다', async () => {
+    const wrapper = mount(
+      defineComponent({
+        components: { BaseDialog },
+        data: () => ({ open: false, locked: false }),
+        methods: {
+          setOpen(open: boolean) {
+            if (!this.locked) this.open = open
+          },
+        },
+        template: `
+          <div>
+            <button type="button" @click="open = true">열기</button>
+            <BaseDialog :model-value="open" title="처리 중" @update:model-value="setOpen">
+              <p>요청을 처리하고 있습니다.</p>
+            </BaseDialog>
+          </div>
+        `,
+      }),
+      { attachTo: document.body },
+    )
+    const dialog = wrapper.get<HTMLDialogElement>('dialog')
+    const opener = wrapper.get('button')
+    opener.element.focus()
+    await opener.trigger('click')
+
+    wrapper.vm.locked = true
+    dialog.element.close()
+    await flushPromises()
+
+    expect(wrapper.vm.open).toBe(true)
+    expect(dialog.element.open).toBe(true)
+    expect(document.activeElement).toBe(dialog.get('button[aria-label="닫기"]').element)
+
+    wrapper.vm.locked = false
+    await dialog.get('button[aria-label="닫기"]').trigger('click')
+
     expect(dialog.element.open).toBe(false)
     expect(document.activeElement).toBe(opener.element)
   })

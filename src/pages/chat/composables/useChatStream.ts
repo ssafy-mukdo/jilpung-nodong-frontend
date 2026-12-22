@@ -3,11 +3,11 @@ import type { MaybeRefOrGetter } from 'vue'
 import { toValue } from 'vue'
 import { streamChatMessage, type ChatStreamRequestError } from '@/api/chatStreamApi'
 import { useAuthStore } from '@/stores/authStore'
+import { readSubmission, writeSubmission } from '@/stores/chatDrafts'
 import { useChatRoomStore } from '@/stores/chatRoomStore'
 import type { ChatMessage } from '@/types/chatMessage'
 import type { ChatStreamAction } from '@/types/chatStream'
 import { useChatMessages } from './useChatMessages'
-import { readSubmission, writeSubmission } from '../drafts'
 
 // Text only: there is no counselor or board screen to link to yet.
 const actionGuides: Record<ChatStreamAction, string> = {

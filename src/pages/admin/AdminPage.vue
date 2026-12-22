@@ -5,6 +5,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import BrandSignature from '@/components/common/BrandSignature.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
+import { useKeepFocus } from '@/composables/useKeepFocus'
 import type { AdminMetricsProvider } from '@/types/adminMetrics'
 import { useAdminMetrics } from './composables/useAdminMetrics'
 
@@ -100,6 +101,28 @@ function toggle(id: string | number) {
   else next.add(key)
   expanded.value = next
 }
+const requestsSection = useTemplateRef<globalThis.HTMLElement>('requestsSection')
+const keepFocus = useKeepFocus()
+// 누른 버튼이 사라지면 남은 버튼, 새로 붙은 첫 행, 표 순서로 옮긴다.
+function loadMoreRows() {
+  const firstNewRow = requests.value.length
+  void keepFocus(() => {
+    const section = requestsSection.value
+    return (
+      section?.querySelector<globalThis.HTMLElement>(
+        '.admin-feedback button, .admin-requests__footer button',
+      ) ??
+      section?.querySelectorAll<globalThis.HTMLElement>('.admin-expand')[firstNewRow] ??
+      section?.querySelector<globalThis.HTMLElement>('.admin-table-scroll')
+    )
+  }, loadMore)
+}
+const summaryHeading = useTemplateRef<globalThis.HTMLElement>('summaryHeading')
+const requestsHeading = useTemplateRef<globalThis.HTMLElement>('requestsHeading')
+// 처음부터 다시 불러오면 다시 시도 버튼이 사라지므로 초점을 그 영역의 제목으로 옮긴다.
+function retry(title: globalThis.HTMLElement | null) {
+  void keepFocus(() => title, refresh)
+}
 </script>
 
 <template>
@@ -175,18 +198,20 @@ function toggle(id: string | number) {
         >
       </section>
 
+      <p class="admin-sr-only" role="status">
+        {{ loadingSummary ? '요약을 불러오는 중입니다.' : '' }}
+      </p>
       <section class="admin-summary" aria-labelledby="summary-heading" :aria-busy="loadingSummary">
         <div class="admin-section-heading">
-          <h2 id="summary-heading">기간 요약</h2>
+          <h2 id="summary-heading" ref="summaryHeading" tabindex="-1">기간 요약</h2>
           <span>선택한 기간의 전체 요청 기준</span>
         </div>
-        <div v-if="loadingSummary" class="admin-summary__loading" role="status">
-          <span class="admin-sr-only">요약을 불러오는 중입니다.</span
-          ><BaseSkeleton v-for="index in 5" :key="index" height="90px" />
+        <div v-if="loadingSummary" class="admin-summary__loading">
+          <BaseSkeleton v-for="index in 5" :key="index" height="90px" />
         </div>
         <div v-else-if="summaryError" class="admin-feedback" role="alert">
           <p>{{ summaryError }}</p>
-          <BaseButton variant="secondary" @click="refresh">요약 다시 시도</BaseButton>
+          <BaseButton variant="secondary" @click="retry(summaryHeading)">요약 다시 시도</BaseButton>
         </div>
         <template v-else-if="summary">
           <dl class="admin-counts">
@@ -239,9 +264,9 @@ function toggle(id: string | number) {
         </template>
       </section>
 
-      <section class="admin-requests" aria-labelledby="requests-heading">
+      <section ref="requestsSection" class="admin-requests" aria-labelledby="requests-heading">
         <div class="admin-section-heading">
-          <h2 id="requests-heading">요청 내역</h2>
+          <h2 id="requests-heading" ref="requestsHeading" tabindex="-1">요청 내역</h2>
           <span>최신 요청부터 표시 · 시각 KST</span>
         </div>
         <div class="admin-filters">
@@ -319,7 +344,11 @@ function toggle(id: string | number) {
                           type="button"
                           :aria-label="`요청 ${request.requestId} 상세 보기`"
                           :aria-expanded="expanded.has(String(request.requestId))"
-                          :aria-controls="`request-${request.requestId}`"
+                          :aria-controls="
+                            expanded.has(String(request.requestId))
+                              ? `request-${request.requestId}`
+                              : undefined
+                          "
                           @click="toggle(request.requestId)"
                         >
                           <ChevronUp
@@ -405,28 +434,32 @@ function toggle(id: string | number) {
                 </tbody>
               </table>
             </div>
-            <div v-if="requestsError" class="admin-feedback" role="alert">
-              <p>{{ requestsError }}</p>
-              <BaseButton variant="secondary" @click="requests.length ? loadMore() : refresh()"
-                >목록 다시 시도</BaseButton
-              >
-            </div>
-            <div v-else-if="!requests.length" class="admin-feedback" role="status">
-              <h3>해당하는 요청이 없습니다</h3>
-              <p>조회 기간이나 목록 필터를 변경해 주세요.</p>
-            </div>
-            <div v-else class="admin-requests__footer">
-              <span>{{ number(requests.length) }}건 표시</span
-              ><BaseButton
-                v-if="hasMore"
-                variant="secondary"
-                :loading="loadingMore"
-                @click="loadMore"
-                >더 보기</BaseButton
-              ><span v-else>마지막 요청입니다.</span>
-            </div>
           </template>
         </div>
+        <template v-if="!loadingRequests">
+          <div v-if="requestsError" class="admin-feedback" role="alert">
+            <p>{{ requestsError }}</p>
+            <BaseButton
+              variant="secondary"
+              @click="requests.length ? loadMoreRows() : retry(requestsHeading)"
+              >목록 다시 시도</BaseButton
+            >
+          </div>
+          <div v-else-if="!requests.length" class="admin-feedback" role="status">
+            <h3>해당하는 요청이 없습니다</h3>
+            <p>조회 기간이나 목록 필터를 변경해 주세요.</p>
+          </div>
+          <div v-else class="admin-requests__footer">
+            <span>{{ number(requests.length) }}건 표시</span
+            ><BaseButton
+              v-if="hasMore"
+              variant="secondary"
+              :loading="loadingMore"
+              @click="loadMoreRows"
+              >더 보기</BaseButton
+            ><span v-else>마지막 요청입니다.</span>
+          </div>
+        </template>
         <p class="admin-hint admin-requests__note">
           N/A는 수집되지 않았거나 해당 없는 값입니다. 질문·답변 원문과 회원·상담방 정보는 제공하지
           않습니다.
@@ -607,13 +640,15 @@ select {
   min-inline-size: 0;
 }
 .admin-counts {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  // 숫자는 나누지 않는다. 자리가 모자라면 그 칸이 넓어지거나 다음 줄로 내려간다.
+  display: flex;
+  flex-wrap: wrap;
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   overflow: hidden;
   background: var(--surface);
   > div {
+    flex: 1 1 0;
     padding: 20px 22px;
   }
   dt {
@@ -625,6 +660,7 @@ select {
     font-size: clamp(1.5rem, 2vw, 2rem);
     font-weight: 700;
     line-height: 1.4;
+    white-space: nowrap;
   }
   small {
     margin-inline-start: 6px;
@@ -667,13 +703,20 @@ select {
   > span {
     display: block;
     block-size: 100%;
+    border-start-start-radius: 4px;
+    border-end-start-radius: 4px;
     background: var(--brand-teal);
+    // teal 채움만으로는 배경, LLM 구간과 3:1이 안 돼 진한 테두리와 밝은 구분선을 더한다.
+    box-shadow:
+      inset 0 0 0 1px var(--selected-text),
+      2px 0 0 var(--surface);
     transition: inline-size var(--motion-normal) var(--motion-ease);
   }
 }
 .admin-response__legend {
+  flex-wrap: wrap;
   justify-content: start;
-  gap: 28px;
+  gap: 8px 28px;
   > span {
     display: inline-flex;
     align-items: center;
@@ -681,6 +724,7 @@ select {
   }
   b {
     font-weight: 650;
+    white-space: nowrap;
   }
   i {
     inline-size: 9px;
@@ -690,6 +734,7 @@ select {
 }
 .admin-response__faq {
   background: var(--brand-teal);
+  box-shadow: inset 0 0 0 1px var(--selected-text);
 }
 .admin-response__llm {
   background: var(--brand-blue);
@@ -725,6 +770,7 @@ select {
     margin-block-start: 8px;
     font-size: 1.125rem;
     font-weight: 650;
+    white-space: nowrap;
   }
 }
 .admin-filters {
@@ -1012,9 +1058,8 @@ select {
     }
   }
   .admin-counts {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
     > .admin-counts__total {
-      grid-column: 1 / -1;
+      flex-basis: 100%;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -1023,6 +1068,7 @@ select {
       }
     }
     > div {
+      flex-basis: 40%;
       padding: 16px 10px;
     }
     dd {
