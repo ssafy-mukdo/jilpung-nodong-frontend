@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /* global HTMLDialogElement, HTMLElement */
 import { X } from '@lucide/vue'
-import { onBeforeUnmount, useId, useTemplateRef, watch } from 'vue'
+import { nextTick, onBeforeUnmount, useId, useTemplateRef, watch } from 'vue'
 
 defineProps<{
   title: string
@@ -39,11 +39,19 @@ function requestClose() {
   isOpen.value = false
 }
 
-function handleClose() {
+async function handleClose() {
   if (dialog.value?.open) return
 
+  const opener = previousFocus
   restoreFocus()
   requestClose()
+
+  // The parent may refuse to close, so reopen to match its state.
+  await nextTick()
+  const element = dialog.value
+  if (!isOpen.value || !element?.isConnected || element.open) return
+  element.showModal()
+  previousFocus = opener
 }
 
 onBeforeUnmount(() => {

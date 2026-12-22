@@ -90,6 +90,15 @@ describe('인증 경로', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(getCurrentMember).toHaveBeenCalledTimes(1)
   })
+
+  it('없는 경로는 세션을 확인하지 않고 404 화면으로 보낸다', async () => {
+    const refresh = vi.spyOn(authApi, 'refresh')
+    const { router } = createAppTestRouter()
+    await router.push('/nothing/here')
+
+    expect(router.currentRoute.value.name).toBe('not-found')
+    expect(refresh).not.toHaveBeenCalled()
+  })
 })
 
 describe('상담방 작업과 경로 변경', () => {

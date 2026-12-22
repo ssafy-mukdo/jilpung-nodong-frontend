@@ -10,3 +10,11 @@ export interface MemberResponse {
   nickname: string
   memberRole: 'USER' | 'ADMIN'
 }
+
+export interface UpdateMemberRequest {
+  nickname: string
+}
+
+export interface DeleteMemberRequest {
+  password: string
+}

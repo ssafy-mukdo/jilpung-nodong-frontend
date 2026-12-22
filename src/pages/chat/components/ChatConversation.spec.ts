@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import ChatConversation from './ChatConversation.vue'
-import { clearDrafts } from '../drafts'
+import { clearDrafts } from '@/stores/chatDrafts'
 import { useAuthStore } from '@/stores/authStore'
 import { streamChatMessage } from '@/api/chatStreamApi'
 
@@ -69,6 +69,47 @@ describe('대화 상세', () => {
     expect(wrapper.find('.message__sources').exists()).toBe(false)
     expect(document.activeElement).toBe(toggle.element)
     expect(wrapper.get('[aria-label="질문 전송"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('출처 종류를 한글로 표시하고 모르는 값은 그대로 둔다', async () => {
+    const current = state.current as ReturnType<typeof history>
+    current.messages.value = [
+      {
+        ...message(2, 'ASSISTANT'),
+        sources: ['FAQ', 'RULING', 'LAW'].map((type, index) => ({
+          type,
+          id: index + 1,
+          title: '근로기준법',
+          docNo: '제1조',
+          answeredAt: null,
+        })),
+      },
+    ]
+    const { wrapper } = setup()
+    await wrapper.get('.message__sources-toggle').trigger('click')
+    expect(
+      wrapper.findAll('.message__sources li > span:first-of-type').map((type) => type.text()),
+    ).toEqual(['상담 문답', '질의회시', 'LAW'])
+    wrapper.unmount()
+  })
+
+  it('출처 없이 저장이 끝난 답변에만 근거 자료가 없다고 안내한다', async () => {
+    const current = state.current as ReturnType<typeof history>
+    current.messages.value = [
+      message(1, 'USER'),
+      { ...message(2, 'ASSISTANT'), sources: [] },
+      { ...message(3, 'ASSISTANT'), sources: undefined as never },
+      message(4, 'ASSISTANT'),
+      { ...message(5, 'ASSISTANT'), sources: [], content: '' },
+      { ...message(-2, 'ASSISTANT'), sources: [] },
+    ]
+    const { wrapper } = setup()
+    expect(
+      wrapper
+        .findAll('article')
+        .map((article) => article.text().includes('참고한 근거 자료가 없는 답변입니다.')),
+    ).toEqual([false, true, true, false, false, false])
     wrapper.unmount()
   })
 

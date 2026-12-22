@@ -16,9 +16,12 @@ export interface ChatStreamDone {
   sources: ChatSource[]
 }
 
+export type ChatStreamAction = 'CONNECT_COUNSELOR' | 'ASK_BOARD'
+
 export interface ChatStreamError {
   errorCode: string
   message: string
+  actions: ChatStreamAction[]
 }
 
 export type ChatStreamEvent =

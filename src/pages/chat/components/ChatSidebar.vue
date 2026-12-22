@@ -5,6 +5,7 @@ import { RouterLink } from 'vue-router'
 import BrandSignature from '@/components/common/BrandSignature.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
+import { useKeepFocus } from '@/composables/useKeepFocus'
 import { useAuthStore } from '@/stores/authStore'
 import { useChatRoomStore } from '@/stores/chatRoomStore'
 import type { ChatRoom } from '@/types/chatRoom'
@@ -55,6 +56,25 @@ const groups = computed(() => {
   }
   return results.filter((group) => group.rooms.length)
 })
+
+const historyNav = useTemplateRef<globalThis.HTMLElement>('historyNav')
+const keepFocus = useKeepFocus()
+function roomRows() {
+  return Array.from(
+    historyNav.value?.querySelectorAll<globalThis.HTMLElement>('.chat-sidebar__row') ?? [],
+  )
+}
+// 누른 버튼이 사라지면 남은 버튼, 새로 붙은 첫 상담, 목록 제목 순서로 옮긴다.
+function pressListButton(load: () => unknown) {
+  const seen = new Set(roomRows().map((row) => row.getAttribute('href')))
+  void keepFocus(
+    () =>
+      historyNav.value?.querySelector<globalThis.HTMLElement>('.chat-sidebar__feedback button') ??
+      roomRows().find((row) => !seen.has(row.getAttribute('href'))) ??
+      heading.value,
+    load,
+  )
+}
 
 const nickname = computed(() => auth.member?.nickname ?? '')
 const initial = computed(() => Array.from(nickname.value.trim())[0] ?? '')
@@ -134,6 +154,7 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
     </p>
 
     <nav
+      ref="historyNav"
       class="chat-sidebar__history"
       aria-label="상담 목록"
       :aria-busy="chat.isLoadingRooms || chat.isLoadingMore"
@@ -172,10 +193,7 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
 
         <div v-if="chat.listError" class="chat-sidebar__feedback" role="alert">
           <p>{{ chat.listError }}</p>
-          <BaseButton
-            variant="secondary"
-            @click="chat.hasLoadedRooms ? chat.loadMore() : chat.loadRooms()"
-          >
+          <BaseButton variant="secondary" @click="pressListButton(() => chat.retryList())">
             다시 시도
           </BaseButton>
         </div>
@@ -190,7 +208,11 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
         </p>
 
         <div v-if="chat.hasMore && !chat.listError" class="chat-sidebar__feedback">
-          <BaseButton variant="secondary" :loading="chat.isLoadingMore" @click="chat.loadMore()">
+          <BaseButton
+            variant="secondary"
+            :loading="chat.isLoadingMore"
+            @click="pressListButton(() => chat.loadMore())"
+          >
             더 보기
           </BaseButton>
         </div>

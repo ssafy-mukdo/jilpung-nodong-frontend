@@ -1,12 +1,13 @@
+import { AxiosError, type AxiosResponse } from 'axios'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick } from 'vue'
-import type { AdminMetricsProvider, MetricsPage } from '@/types/adminMetrics'
+import type { AdminMetricsProvider, AdminMetricsScenario, MetricsPage } from '@/types/adminMetrics'
 import {
   createAdminMetricsMock,
   createMetricsFixtures,
-  metricsPeriod,
   summarizeMetrics,
 } from '../data/adminMetricsMock'
+import { metricsPeriod } from '../data/metricsPeriod'
 import { useAdminMetrics } from './useAdminMetrics'
 
 const now = new Date('2026-12-20T16:00:00Z') // Dec 21, 01:00 KST
@@ -14,10 +15,13 @@ const period = { from: '2026-12-15T00:00:00+09:00', to: '2026-12-22T00:00:00+09:
 
 describe('admin metrics mock and composable', () => {
   const scopes: ReturnType<typeof effectScope>[] = []
-  function create(options: Parameters<typeof useAdminMetrics>[0] = {}) {
+  function create(
+    options: { scenario?: AdminMetricsScenario; provider?: AdminMetricsProvider } = {},
+  ) {
+    const provider = options.provider ?? createAdminMetricsMock({ scenario: options.scenario, now })
     const scope = effectScope()
     scopes.push(scope)
-    return scope.run(() => useAdminMetrics({ now, ...options }))!
+    return scope.run(() => useAdminMetrics({ now, provider }))!
   }
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => {
@@ -190,6 +194,43 @@ describe('admin metrics mock and composable', () => {
     expect(demo.requests.value).toHaveLength(40)
     expect(spy).toHaveBeenCalledTimes(3)
     expect(spy.mock.calls[1]![0].cursor).toBe(spy.mock.calls[2]![0].cursor)
+  })
+
+  const httpError = (status: number) =>
+    new AxiosError('request failed', undefined, undefined, undefined, { status } as AxiosResponse)
+
+  it.each(['요약', '목록', '더 보기'])('%s 요청이 403이면 권한 없음을 알린다', async (target) => {
+    const demo = create({
+      provider: {
+        summary: async () => {
+          if (target === '요약') throw httpError(403)
+          return summarizeMetrics([])
+        },
+        requests: async ({ cursor }) => {
+          if (target === '목록' || cursor) throw httpError(403)
+          return { content: [], hasNext: true, nextCursor: 'next' }
+        },
+      },
+    })
+    await vi.runAllTimersAsync()
+    if (target === '더 보기') {
+      expect(demo.forbidden.value).toBe(false)
+      await demo.loadMore()
+    }
+    expect(demo.forbidden.value).toBe(true)
+  })
+
+  it('403이 아닌 오류는 권한 없음으로 보지 않고 기존 오류 문구를 남긴다', async () => {
+    const demo = create({
+      provider: {
+        summary: () => Promise.reject(httpError(500)),
+        requests: () => Promise.reject(httpError(500)),
+      },
+    })
+    await vi.runAllTimersAsync()
+    expect(demo.forbidden.value).toBe(false)
+    expect(demo.summaryError.value).toBe('요약 지표를 불러오지 못했습니다. 다시 시도해 주세요.')
+    expect(demo.requestsError.value).toBe('요청 목록을 불러오지 못했습니다. 다시 시도해 주세요.')
   })
 
   it('exposes a finite loading state and cancels pending mock timers on disposal', async () => {

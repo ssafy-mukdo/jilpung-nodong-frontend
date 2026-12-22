@@ -89,6 +89,35 @@ describe('POST SSE transport', () => {
     expect(fetchMock).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    {
+      kind: '정상',
+      actions: ['CONNECT_COUNSELOR', 'ASK_BOARD'],
+      expected: ['CONNECT_COUNSELOR', 'ASK_BOARD'],
+    },
+    { kind: '누락된', actions: undefined, expected: [] },
+    { kind: '배열이 아닌', actions: 'ASK_BOARD', expected: [] },
+    {
+      kind: '모르는 값이 섞인',
+      actions: ['ASK_BOARD', 'CALL_POLICE', 1, null],
+      expected: ['ASK_BOARD'],
+    },
+  ])('SSE error의 $kind actions를 안내 동작 목록으로 전달한다', async ({ actions, expected }) => {
+    fetchMock.mockResolvedValue(
+      stream(
+        frame('meta', meta) +
+          frame('error', { errorCode: 'TOOL_UNAVAILABLE', message: '실패', actions }),
+      ),
+    )
+    const onEvent = vi.fn()
+    await expect(streamChatMessage(1, '질문', { onEvent })).rejects.toMatchObject({
+      code: 'TOOL_UNAVAILABLE',
+      accepted: true,
+      actions: expected,
+    })
+    expect(onEvent.mock.calls[1]?.[0].data.actions).toEqual(expected)
+  })
+
   it.each(['', frame('meta', meta), frame('meta', meta) + frame('done', done).trimEnd()])(
     'done 없이 끊긴 연결을 성공으로 처리하지 않는다',
     async (wire) => {

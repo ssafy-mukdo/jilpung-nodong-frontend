@@ -33,7 +33,7 @@ const event = (name: string, data: unknown) =>
 // that the UI renders before EOF or that TextDecoder joins split Korean UTF-8 bytes.
 async function mockStream(
   page: Page,
-  mode: 'done' | 'error' | 'disconnect' = 'done',
+  mode: 'done' | 'error' | 'disconnect' | 'tool' = 'done',
   longHistory = false,
 ) {
   const requests: string[] = []
@@ -44,6 +44,14 @@ async function mockStream(
   let created = false
   let failCreate = false
   let failRecovery = false
+  let generatedTitle: string | undefined
+  let titleChecks = 0
+  // The server names a new room in the background, so the list and the first
+  // lookup after the answer can still carry the default title.
+  const stored = (id: number) =>
+    id === 100 && generatedTitle
+      ? { ...room(id), title: titleChecks > 1 ? generatedTitle : '새 상담' }
+      : room(id)
   const server = createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*')
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Accept')
@@ -71,6 +79,16 @@ async function mockStream(
       res.once('close', resolve)
     })
     if (res.destroyed) return
+    if (mode === 'tool') {
+      res.end(
+        event('error', {
+          errorCode: 'TOOL_UNAVAILABLE',
+          message: '상담 자료를 조회하지 못해 답변하지 못했습니다.',
+          actions: ['CONNECT_COUNSELOR', 'ASK_BOARD'],
+        }),
+      )
+      return
+    }
     if (mode !== 'done') failRecovery = true
     if (mode === 'disconnect') {
       res.destroy()
@@ -145,24 +163,33 @@ async function mockStream(
         return route.fulfill({ status: 500, json: { success: false, message: '상담방 생성 실패' } })
       }
       created = true
-      return route.fulfill({ status: 201, json: success(room(100)) })
+      return route.fulfill({ status: 201, json: success(stored(100)) })
     }
     if (path.endsWith('/chat-rooms'))
       return route.fulfill({
         json: success({
-          content: [room(1), room(2), ...(created ? [room(100)] : [])],
+          content: [
+            room(1),
+            room(2),
+            ...(created ? [{ ...room(100), ...(generatedTitle ? { title: '새 상담' } : {}) }] : []),
+          ],
           page: 0,
           size: 20,
           totalElements: created ? 3 : 2,
           totalPages: 1,
         }),
       })
-    return route.fulfill({ json: success(room(Number(path.split('/').at(-1)))) })
+    const id = Number(path.split('/').at(-1))
+    if (id === 100 && saved) titleChecks += 1
+    return route.fulfill({ json: success(stored(id)) })
   })
   return {
     requests,
     failCreate: () => {
       failCreate = true
+    },
+    titleAfterAnswer: (title: string) => {
+      generatedTitle = title
     },
     finish: () => release?.(),
     close: async () => {
@@ -245,6 +272,59 @@ for (const mode of ['error', 'disconnect'] as const) {
   })
 }
 
+test('답변 서버 장애로 시작 전에 거절되면 서버 문제를 안내하고 입력을 유지한다', async ({
+  page,
+}) => {
+  const mock = await mockStream(page)
+  try {
+    await page.route('**/api/v1/chat-rooms/1/messages', (route) =>
+      route.fulfill({
+        status: 503,
+        json: {
+          success: false,
+          errorCode: 'AI_UNAVAILABLE',
+          message: '답변을 완료하지 못했습니다.',
+        },
+      }),
+    )
+    await page.goto('/chat/1')
+    const input = page.getByRole('textbox', { name: '상담할 내용' })
+    await input.fill(question)
+    await page.getByRole('button', { name: '질문 전송' }).click()
+    await expect(page.getByRole('alert')).toHaveText(
+      '지금은 답변 서버에 문제가 있어 질문을 보내지 못했습니다. 잠시 후 다시 시도해 주세요.',
+    )
+    await expect(input).toHaveValue(question)
+    await expect(page.getByRole('article')).toHaveCount(0)
+  } finally {
+    await mock.close()
+  }
+})
+
+test('상담 자료 조회 실패 안내는 기록 확인 뒤에도 링크 없이 남는다', async ({ page }) => {
+  const mock = await mockStream(page, 'tool')
+  try {
+    await page.goto('/chat/1')
+    await submit(page)
+    mock.finish()
+    // The partial answer disappears once the saved history has been reloaded.
+    await expect(page.getByRole('article', { name: '질풍노도 답변' })).toHaveCount(0)
+    await expect(page.getByRole('article', { name: '내 질문' })).toHaveCount(1)
+    const guide = page
+      .getByRole('alert')
+      .filter({ hasText: '상담 자료를 조회하지 못해 답변하지 못했습니다.' })
+    await expect(guide).toContainText('상담사 연결을 요청할 수 있습니다.')
+    await expect(guide).toContainText('게시판에 질문을 남길 수 있습니다.')
+    await expect(guide.locator('a, button')).toHaveCount(0)
+    // The notice and the guidance are announced together as a single alert.
+    await expect(page.getByRole('alert')).toHaveCount(1)
+    await expect(guide).toContainText('질문은 접수됐지만 답변을 완료하지 못했습니다.')
+    expect(posts(mock.requests)).toHaveLength(1)
+  } finally {
+    await mock.close()
+  }
+})
+
 test('스트림 도중 방 전환 시 이전 답변을 새 방에 섞지 않는다', async ({ page }) => {
   const mock = await mockStream(page)
   try {
@@ -283,7 +363,7 @@ test('새 상담은 모달 없이 입력하며 유효한 첫 질문에서만 방
     await input.fill(question)
     await send.click()
     await expect(
-      page.getByRole('alert').filter({ hasText: '질문을 전송하지 못했습니다' }),
+      page.getByRole('alert').filter({ hasText: '일시적인 문제로 질문을 보내지 못했습니다' }),
     ).toBeVisible()
     await expect(page).toHaveURL(/\/chat$/)
     await expect(input).toHaveValue(question)
@@ -387,6 +467,26 @@ test('새 방의 첫 기록 조회가 실패해도 진행 중인 첫 답변을 �
     await expect(assistant).toContainText(remainder)
     await expect(page.getByRole('article', { name: '내 질문' })).toHaveCount(1)
     expect(posts(mock.requests)).toHaveLength(2)
+  } finally {
+    await mock.close()
+  }
+})
+
+test('새 방의 첫 답변보다 늦게 만들어진 자동 제목을 헤더와 목록에 반영한다', async ({ page }) => {
+  const title = '퇴직금 지급 요청 방법'
+  const mock = await mockStream(page)
+  mock.titleAfterAnswer(title)
+  try {
+    await page.goto('/chat')
+    await submit(page)
+    await expect(page).toHaveURL(/\/chat\/100$/)
+    await expect(page.getByRole('heading', { name: '새 상담', exact: true })).toBeVisible()
+    mock.finish()
+    await expect(page.getByRole('article', { name: '질풍노도 답변' })).toContainText(remainder)
+    await expect(page.getByRole('heading', { name: title })).toBeVisible()
+    await expect(
+      page.getByRole('navigation', { name: '상담 목록' }).getByRole('link', { name: title }),
+    ).toBeVisible()
   } finally {
     await mock.close()
   }

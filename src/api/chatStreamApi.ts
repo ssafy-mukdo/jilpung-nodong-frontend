@@ -1,6 +1,11 @@
 import { API_BASE_URL } from '@/constants/api'
 import { useAuthStore } from '@/stores/authStore'
-import type { ChatStreamDone, ChatStreamEvent, ChatStreamOptions } from '@/types/chatStream'
+import type {
+  ChatStreamAction,
+  ChatStreamDone,
+  ChatStreamEvent,
+  ChatStreamOptions,
+} from '@/types/chatStream'
 
 export const CHAT_STREAM_TIMEOUT_MS = 75_000
 
@@ -10,6 +15,7 @@ export class ChatStreamRequestError extends Error {
     public readonly code: string,
     public readonly accepted: boolean | 'unknown',
     public readonly status?: number,
+    public readonly actions: ChatStreamAction[] = [],
   ) {
     super(message)
     this.name = 'ChatStreamRequestError'
@@ -19,6 +25,8 @@ export class ChatStreamRequestError extends Error {
 const positiveId = (value: unknown) => Number.isSafeInteger(value) && Number(value) > 0
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
+const streamAction = (value: unknown): value is ChatStreamAction =>
+  value === 'CONNECT_COUNSELOR' || value === 'ASK_BOARD'
 
 function parseEvent(type: string, text: string, roomId: number): ChatStreamEvent {
   const data: unknown = JSON.parse(text)
@@ -54,7 +62,8 @@ function parseEvent(type: string, text: string, roomId: number): ChatStreamEvent
       typeof data.errorCode === 'string' &&
       typeof data.message === 'string'
     ) {
-      return { type, data: { errorCode: data.errorCode, message: data.message } }
+      const actions = Array.isArray(data.actions) ? data.actions.filter(streamAction) : []
+      return { type, data: { errorCode: data.errorCode, message: data.message, actions } }
     }
   }
   throw new Error('잘못된 스트림 이벤트입니다.')
@@ -163,7 +172,13 @@ export async function streamChatMessage(
           options.onEvent(event)
           if (event.type === 'done') completed = event.data
           if (event.type === 'error')
-            throw new ChatStreamRequestError(event.data.message, event.data.errorCode, true)
+            throw new ChatStreamRequestError(
+              event.data.message,
+              event.data.errorCode,
+              true,
+              undefined,
+              event.data.actions,
+            )
         }
         eventType = ''
         dataLines = []

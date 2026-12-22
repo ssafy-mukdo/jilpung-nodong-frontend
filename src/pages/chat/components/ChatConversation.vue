@@ -4,9 +4,10 @@ import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
+import { useKeepFocus } from '@/composables/useKeepFocus'
 import { useAuthStore } from '@/stores/authStore'
+import { readDraft, writeDraft } from '@/stores/chatDrafts'
 import { useChatStream } from '../composables/useChatStream'
-import { clearDrafts, readDraft, writeDraft } from '../drafts'
 
 const props = defineProps<{ roomId?: number }>()
 const emit = defineEmits<{ created: [id: number] }>()
@@ -19,11 +20,28 @@ const stream = useChatStream(
     emit('created', id)
   },
 )
-const { history, messages, sending, notice, noticeIsError, needsRecovery, preservedQuestion } =
-  stream
+const {
+  history,
+  messages,
+  sending,
+  notice,
+  noticeIsError,
+  guidance,
+  needsRecovery,
+  preservedQuestion,
+} = stream
 const { isLoading, isLoadingMore, hasLoaded, hasMore, error, errorStatus } = history
+const sourceLabels: Record<string, string> = { FAQ: '상담 문답', RULING: '질의회시' }
 const showMessages = computed(() => hasLoaded.value || !props.roomId || messages.value.length > 0)
 const viewport = useTemplateRef<globalThis.HTMLElement>('viewport')
+const composer = useTemplateRef<globalThis.HTMLTextAreaElement>('composer')
+const keepFocus = useKeepFocus()
+// aria-busy 안의 안내는 읽히지 않을 수 있어 바깥의 status 한 곳에서 알린다.
+const announcement = computed(() => {
+  if (sending.value && !needsRecovery.value && !messages.value.at(-1)?.content)
+    return '답변을 준비하고 있습니다.'
+  return isLoading.value ? '대화 내역을 불러오는 중입니다.' : ''
+})
 const draft = ref(readDraft(props.roomId ?? 0))
 const openedSources = ref(new Set<number>())
 const fieldId = useId()
@@ -38,7 +56,6 @@ const dayFormatter = new Intl.DateTimeFormat('ko-KR', {
 watch(
   () => auth.member?.memberId,
   () => {
-    clearDrafts()
     draft.value = ''
   },
 )
@@ -110,6 +127,15 @@ function onKeydown(event: globalThis.KeyboardEvent) {
 function restoreQuestion() {
   if (!draft.value) draft.value = preservedQuestion.value
 }
+// 키보드로 누른 때만 입력란으로 옮긴다. 터치에서 옮기면 소프트 키보드가 다시 뜬다.
+function pressComposerButton(event: globalThis.MouseEvent, action: () => unknown) {
+  if (event.detail) void action()
+  else void keepFocus(() => composer.value, action)
+}
+// 대화 영역의 버튼이 사라지면 대화 영역으로 옮긴다.
+function pressHistoryButton(action: () => unknown) {
+  void keepFocus(() => viewport.value, action)
+}
 
 function dateKey(value: string) {
   const date = new Date(value)
@@ -144,11 +170,10 @@ function toggleSources(id: number) {
       ref="viewport"
       class="conversation__history"
       aria-label="대화 내역"
-      :aria-busy="isLoading || isLoadingMore"
+      :aria-busy="isLoading || isLoadingMore || sending"
       tabindex="0"
       @scroll="trackScroll"
     >
-      <p v-if="isLoading" role="status" class="conversation__sr">대화 내역을 불러오는 중입니다.</p>
       <div v-if="isLoading" class="conversation__skeleton" aria-hidden="true">
         <BaseSkeleton width="62%" height="60px" />
         <BaseSkeleton width="76%" height="100px" />
@@ -159,7 +184,7 @@ function toggleSources(id: number) {
         <BaseButton
           v-if="errorStatus !== 403 && errorStatus !== 404"
           variant="secondary"
-          @click="history.retry()"
+          @click="pressHistoryButton(history.retry)"
           >다시 시도</BaseButton
         >
         <RouterLink :to="{ name: 'chat' }">상담 목록으로</RouterLink>
@@ -175,7 +200,7 @@ function toggleSources(id: number) {
             variant="secondary"
             :loading="isLoadingMore"
             :disabled="sending && !hasLoaded"
-            @click="loadOlder(Boolean(error))"
+            @click="pressHistoryButton(() => loadOlder(Boolean(error)))"
             >{{
               error ? (hasLoaded ? '이전 메시지 다시 시도' : '다시 시도') : '이전 메시지 불러오기'
             }}</BaseButton
@@ -206,7 +231,7 @@ function toggleSources(id: number) {
             <div class="message__row">
               <div class="message__bubble">
                 <p v-if="message.content" class="message__text">{{ message.content }}</p>
-                <span v-else-if="sending" class="conversation__waiting" role="status"
+                <span v-else-if="sending" class="conversation__waiting" aria-hidden="true"
                   >답변을 준비하고 있습니다.</span
                 >
                 <template v-if="message.messageRole === 'ASSISTANT' && message.sources?.length">
@@ -228,12 +253,20 @@ function toggleSources(id: number) {
                     <li v-for="(source, sourceIndex) in message.sources" :key="sourceIndex">
                       <strong>{{ source.title || '출처 제목 없음' }}</strong><span
                         v-if="source.type"
-                        >{{ source.type }}</span
+                        >{{ sourceLabels[source.type] ?? source.type }}</span
                       ><span v-if="source.docNo">문서번호 {{ source.docNo }}</span
                       ><span v-if="source.answeredAt">답변일 {{ source.answeredAt }}</span>
                     </li>
                   </ul>
                 </template>
+                <p
+                  v-else-if="
+                    message.messageRole === 'ASSISTANT' && message.messageId > 0 && message.content
+                  "
+                  class="message__no-sources"
+                >
+                  참고한 근거 자료가 없는 답변입니다.
+                </p>
               </div>
               <time :datetime="message.createdAt">{{ formatDate(message.createdAt) }}</time>
             </div>
@@ -241,11 +274,13 @@ function toggleSources(id: number) {
         </template>
       </template>
     </section>
+    <p role="status" class="conversation__sr">{{ announcement }}</p>
     <div class="conversation__composer">
       <div class="conversation__input">
         <label :for="fieldId" class="conversation__sr">상담할 내용</label>
         <textarea
           :id="fieldId"
+          ref="composer"
           v-model="draft"
           maxlength="2000"
           :readonly="sending || needsRecovery"
@@ -261,7 +296,7 @@ function toggleSources(id: number) {
           ><button
             type="button"
             :disabled="!canSend"
-            @click="send"
+            @click="pressComposerButton($event, send)"
             aria-label="질문 전송"
             :aria-describedby="`${fieldId}-notice`"
           >
@@ -272,19 +307,23 @@ function toggleSources(id: number) {
       <p :id="`${fieldId}-notice`" class="conversation__notice">
         {{ sending ? '답변을 받는 중입니다.' : 'Enter로 전송 · Shift+Enter로 줄바꿈' }}
       </p>
-      <div v-if="notice || preservedQuestion" class="conversation__recovery">
-        <p v-if="notice" :role="noticeIsError ? 'alert' : 'status'">{{ notice }}</p>
+      <div v-if="notice || guidance.length || preservedQuestion" class="conversation__recovery">
+        <div v-if="guidance.length" role="alert">
+          <p v-if="notice">{{ notice }}</p>
+          <p v-for="line in guidance" :key="line">{{ line }}</p>
+        </div>
+        <p v-else-if="notice" :role="noticeIsError ? 'alert' : 'status'">{{ notice }}</p>
         <BaseButton
           v-if="needsRecovery"
           variant="secondary"
           :loading="sending"
-          @click="stream.recover()"
+          @click="pressComposerButton($event, stream.recover)"
           >대화 내역 다시 확인</BaseButton
         >
         <BaseButton
           v-if="preservedQuestion && !sending && !needsRecovery && !draft"
           variant="secondary"
-          @click="restoreQuestion"
+          @click="pressComposerButton($event, restoreQuestion)"
           >이전 질문 복원</BaseButton
         >
       </div>
@@ -411,6 +450,13 @@ function toggleSources(id: number) {
   color: var(--text-secondary);
   font-size: var(--type-caption);
 }
+.message__no-sources {
+  margin: 12px 0 0;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: var(--type-caption);
+}
 .conversation__composer {
   flex: none;
   inline-size: min(100%, calc(var(--conversation-width) + 40px));
@@ -420,7 +466,7 @@ function toggleSources(id: number) {
 .conversation__input {
   padding: 12px 20px;
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--outline);
   border-radius: var(--radius-panel);
 }
 .conversation__input:focus-within {

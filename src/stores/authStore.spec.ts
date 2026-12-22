@@ -3,6 +3,7 @@ import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '@/api/client'
+import { deleteCurrentMember } from '@/api/memberApi'
 import type { MemberResponse } from '@/types/member'
 import { installAuthInterceptors, useAuthStore } from './authStore'
 
@@ -35,15 +36,36 @@ function tokenResponse(config: InternalAxiosRequestConfig, accessToken: string) 
   return success(config, { accessToken, tokenType: 'Bearer', expiresIn: 900 })
 }
 
-function unauthorized(config: InternalAxiosRequestConfig, errorCode: string) {
+// The custom adapter skips validateStatus, so HTTP failures must be thrown as AxiosError.
+function httpError(config: InternalAxiosRequestConfig, status: number, errorCode: string) {
   return new AxiosError(
-    'Unauthorized',
-    AxiosError.ERR_BAD_REQUEST,
+    'Request failed',
+    status < 500 ? AxiosError.ERR_BAD_REQUEST : AxiosError.ERR_BAD_RESPONSE,
     config,
     undefined,
-    response(config, 401, { success: false, errorCode, message: 'Unauthorized', errors: null }),
+    response(config, status, {
+      success: false,
+      errorCode,
+      message: 'Request failed',
+      errors: null,
+    }),
   )
 }
+
+function unauthorized(config: InternalAxiosRequestConfig, errorCode: string) {
+  return httpError(config, 401, errorCode)
+}
+
+const outages: [string, (config: InternalAxiosRequestConfig) => AxiosError][] = [
+  ['500 응답', (config) => httpError(config, 500, 'INTERNAL_SERVER_ERROR')],
+  ['네트워크 오류', (config) => new AxiosError('Network Error', AxiosError.ERR_NETWORK, config)],
+  ['시간 초과', (config) => new AxiosError('timeout', AxiosError.ECONNABORTED, config)],
+]
+
+const rejections: [number, string][] = [
+  [401, 'INVALID_REFRESH_TOKEN'],
+  [403, 'FORBIDDEN'],
+]
 
 describe('인증 스토어와 API 요청', () => {
   let auth: ReturnType<typeof useAuthStore>
@@ -228,6 +250,104 @@ describe('인증 스토어와 API 요청', () => {
     expect(onExpired).toHaveBeenCalledOnce()
   })
 
+  it.each(outages)(
+    '재발급이 일시 장애(%s)로 실패해도 세션을 유지하고 다음 401에서 다시 재발급한다',
+    async (_, outage) => {
+      await signIn()
+      let refreshes = 0
+      adapter.mockImplementation(async (config) => {
+        if (config.url === '/auth/refresh') {
+          refreshes += 1
+          if (refreshes === 1) throw outage(config)
+          return tokenResponse(config, 'rotated-token')
+        }
+        if (config.headers.get('Authorization') === 'Bearer login-token')
+          throw unauthorized(config, 'ACCESS_TOKEN_EXPIRED')
+        return success(config, profile)
+      })
+
+      await expect(apiClient.get('/first')).rejects.toMatchObject({ status: 401 })
+      expect(auth.member).toEqual(profile)
+      expect(onExpired).not.toHaveBeenCalled()
+
+      await expect(apiClient.get('/second')).resolves.toMatchObject({ status: 200 })
+      expect(requestPaths().slice(2)).toEqual([
+        '/first',
+        '/auth/refresh',
+        '/second',
+        '/auth/refresh',
+        '/second',
+      ])
+    },
+  )
+
+  it.each(rejections)(
+    '재발급이 %i 응답으로 거절되면 세션을 만료한다',
+    async (status, errorCode) => {
+      await signIn()
+      adapter.mockImplementation(async (config) => {
+        if (config.url === '/auth/refresh') throw httpError(config, status, errorCode)
+        throw unauthorized(config, 'ACCESS_TOKEN_EXPIRED')
+      })
+
+      await expect(apiClient.get('/protected')).rejects.toMatchObject({ status: 401 })
+
+      expect(auth.member).toBeNull()
+      expect(onExpired).toHaveBeenCalledOnce()
+    },
+  )
+
+  it.each(outages)(
+    'Fetch 중 재발급이 일시 장애(%s)로 실패해도 세션을 유지하고 다음 요청에서 다시 재발급한다',
+    async (_, outage) => {
+      await signIn()
+      let refreshes = 0
+      adapter.mockImplementation(async (config) => {
+        refreshes += 1
+        if (refreshes === 1) throw outage(config)
+        return tokenResponse(config, 'rotated-token')
+      })
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementation(async (_, init) =>
+          new Headers(init?.headers).get('Authorization') === 'Bearer login-token'
+            ? new Response(null, { status: 401 })
+            : new Response('ok'),
+        )
+      const post = () => auth.authenticatedFetch('/api/v1/messages', { method: 'POST' })
+
+      expect((await post()).status).toBe(401)
+      expect(fetchMock).toHaveBeenCalledOnce()
+      expect(auth.member).toEqual(profile)
+      expect(onExpired).not.toHaveBeenCalled()
+
+      expect((await post()).status).toBe(200)
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      expect(refreshes).toBe(2)
+    },
+  )
+
+  it.each(rejections)(
+    'Fetch 중 재발급이 %i 응답으로 거절되면 세션을 만료한다',
+    async (status, errorCode) => {
+      await signIn()
+      adapter.mockImplementation(async (config) => {
+        throw httpError(config, status, errorCode)
+      })
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementation(async () => new Response(null, { status: 401 }))
+
+      expect((await auth.authenticatedFetch('/api/v1/messages', { method: 'POST' })).status).toBe(
+        401,
+      )
+
+      expect(fetchMock).toHaveBeenCalledOnce()
+      expect(auth.member).toBeNull()
+      expect(onExpired).toHaveBeenCalledOnce()
+    },
+  )
+
   it('재시도도 401이면 재발급을 반복하지 않고 세션을 초기화한다', async () => {
     await signIn()
     adapter.mockImplementation(async (config) => {
@@ -269,6 +389,64 @@ describe('인증 스토어와 API 요청', () => {
     await Promise.all([request, logout])
     expect(requestPaths().slice(2)).toEqual(['/protected', '/auth/refresh', '/auth/logout'])
     expect(auth.isAuthenticated).toBe(false)
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  it('닉네임을 수정해도 회원 객체를 교체하지 않는다', async () => {
+    adapter.mockImplementationOnce(async (config) => tokenResponse(config, 'login-token'))
+    adapter.mockImplementationOnce(async (config) => success(config, { ...profile }))
+    await auth.login(credentials)
+    const member = auth.member
+
+    auth.updateNickname('새 닉네임')
+
+    expect(auth.member).toBe(member)
+    expect(auth.member).toEqual({ ...profile, nickname: '새 닉네임' })
+    expect(requestPaths()).toEqual(['/auth/login', '/members/me'])
+  })
+
+  it('탈퇴 후에는 로그아웃 요청 없이 로컬 세션만 비운다', async () => {
+    await signIn()
+    adapter.mockImplementation(async (config) => {
+      expect(config.headers.has('Authorization')).toBe(false)
+      return response(config, 204)
+    })
+
+    auth.endSession()
+
+    expect(auth.member).toBeNull()
+    expect(auth.isAuthenticated).toBe(false)
+    expect(auth.initialized).toBe(true)
+    await auth.initialize()
+    await apiClient.get('/after-withdrawal')
+    expect(requestPaths().slice(2)).toEqual(['/after-withdrawal'])
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  it('탈퇴 요청이 401이면 재발급한 토큰으로 본문을 유지해 다시 보낸다', async () => {
+    await signIn()
+    const withdrawals: unknown[][] = []
+    const record = (config: InternalAxiosRequestConfig) =>
+      withdrawals.push([config.method, config.data, config.headers.get('Authorization')])
+    adapter
+      .mockImplementationOnce(async (config) => {
+        record(config)
+        throw unauthorized(config, 'UNAUTHORIZED')
+      })
+      .mockImplementationOnce(async (config) => tokenResponse(config, 'refreshed-token'))
+      .mockImplementationOnce(async (config) => {
+        record(config)
+        return response(config, 204)
+      })
+
+    await expect(deleteCurrentMember({ password: ' password123 ' })).resolves.toBeUndefined()
+
+    const body = JSON.stringify({ password: ' password123 ' })
+    expect(withdrawals).toEqual([
+      ['delete', body, 'Bearer login-token'],
+      ['delete', body, 'Bearer refreshed-token'],
+    ])
+    expect(requestPaths().slice(2)).toEqual(['/members/me', '/auth/refresh', '/members/me'])
     expect(onExpired).not.toHaveBeenCalled()
   })
 
