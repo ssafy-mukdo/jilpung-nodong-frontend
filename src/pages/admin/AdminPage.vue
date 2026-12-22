@@ -6,7 +6,7 @@ import BrandSignature from '@/components/common/BrandSignature.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
 import { useKeepFocus } from '@/composables/useKeepFocus'
-import type { AdminMetricsProvider } from '@/types/adminMetrics'
+import type { AdminMetricsProvider, MetricsRequest } from '@/types/adminMetrics'
 import { useAdminMetrics } from './composables/useAdminMetrics'
 
 // 값을 주지 않으면 실제 API를 조회한다. 개발용 미리보기만 mock을 넘긴다.
@@ -43,10 +43,13 @@ watch([from, to, status, responseType], () => {
 watch(forbidden, (value) => {
   if (value) void router.replace({ name: 'forbidden' })
 })
-const number = (value: number | null | undefined) =>
-  value == null ? 'N/A' : new Intl.NumberFormat('ko-KR').format(value)
-const duration = (value: number | null | undefined) =>
-  value == null ? 'N/A' : `${number(value)} ms`
+const number = (value: number | null | undefined, fallback = '미집계') =>
+  value == null ? fallback : new Intl.NumberFormat('ko-KR').format(value)
+const duration = (value: number | null | undefined, fallback = '미집계') =>
+  value == null ? fallback : `${number(value)} ms`
+// 진행 중인 요청은 값이 아직 없는 것이라 다른 상태와 문구를 나눈다.
+const absent = (request: MetricsRequest, label: string) =>
+  request.status === 'RUNNING' ? '진행 중' : label
 const ratio = computed(() =>
   faqRatio.value == null ? '산출 불가' : `${(faqRatio.value * 100).toFixed(1)}%`,
 )
@@ -146,7 +149,7 @@ function retry(title: globalThis.HTMLElement | null) {
           preview ? 'UI 미리보기' : '상담으로 돌아가기'
         }}</RouterLink
       >
-      <p>질풍노도 운영 관리</p>
+      <p>질풍노동 운영 관리</p>
     </aside>
 
     <main id="admin-main" class="admin-main">
@@ -261,7 +264,7 @@ function retry(title: globalThis.HTMLElement | null) {
             </div>
             <div>
               <dt>평균 응답 지연 <span>성공 요청만</span></dt>
-              <dd>{{ duration(summary.averageLatencyMs) }}</dd>
+              <dd>{{ duration(summary.averageLatencyMs, '산출 불가') }}</dd>
             </div>
           </dl>
         </template>
@@ -339,8 +342,8 @@ function retry(title: globalThis.HTMLElement | null) {
                           >{{ statusLabels[request.status] ?? request.status }}</span
                         >
                       </td>
-                      <td>{{ request.responseType ?? 'N/A' }}</td>
-                      <td>{{ duration(request.latencyMs) }}</td>
+                      <td>{{ request.responseType ?? absent(request, '없음') }}</td>
+                      <td>{{ duration(request.latencyMs, absent(request, '미집계')) }}</td>
                       <td>
                         <button
                           class="admin-expand"
@@ -374,17 +377,17 @@ function retry(title: globalThis.HTMLElement | null) {
                             <dd>
                               {{
                                 request.faqSimilarity == null
-                                  ? 'N/A'
+                                  ? absent(request, '검색 안 함')
                                   : request.faqSimilarity.toFixed(4)
                               }}
                             </dd>
                           </div>
                           <div>
-                            <dt>JEV 판정</dt>
+                            <dt>Decision Model 판정</dt>
                             <dd>
                               {{
                                 request.jevResult == null
-                                  ? 'N/A'
+                                  ? absent(request, '판정 안 함')
                                   : (jevLabels[request.jevResult] ?? request.jevResult)
                               }}
                             </dd>
@@ -403,14 +406,16 @@ function retry(title: globalThis.HTMLElement | null) {
                           </div>
                           <div>
                             <dt>임베딩 토큰</dt>
-                            <dd>{{ number(request.embeddingTokens) }}</dd>
+                            <dd>
+                              {{ number(request.embeddingTokens, absent(request, '검색 안 함')) }}
+                            </dd>
                           </div>
                           <div>
                             <dt>오류 코드</dt>
-                            <dd>{{ request.errorCode ?? 'N/A' }}</dd>
+                            <dd>{{ request.errorCode ?? '없음' }}</dd>
                           </div>
                           <div class="admin-detail__model">
-                            <dt>모델별 사용량</dt>
+                            <dt>모델 호출 내역</dt>
                             <dd>
                               <template v-if="request.modelUsage?.calls.length">
                                 <div
@@ -418,15 +423,18 @@ function retry(title: globalThis.HTMLElement | null) {
                                   :key="index"
                                   class="admin-model-call"
                                 >
-                                  <strong>{{ call.model ?? '모델 N/A' }}</strong>
+                                  <span class="admin-model-call__order"
+                                    >{{ index + 1 }}차 호출</span
+                                  >
+                                  <strong>{{ call.model ?? '모델명 미상' }}</strong>
                                   <span
-                                    >입력 {{ number(call.inputTokens) }} · 출력
+                                    >입력 {{ number(call.inputTokens) }} / 출력
                                     {{ number(call.outputTokens) }}</span
                                   >
                                 </div>
                               </template>
                               <span v-else>{{
-                                request.modelUsage === null ? 'N/A' : '호출 없음'
+                                request.modelUsage === null ? '미집계' : '호출 없음'
                               }}</span>
                             </dd>
                           </div>
@@ -464,8 +472,8 @@ function retry(title: globalThis.HTMLElement | null) {
           </div>
         </template>
         <p class="admin-hint admin-requests__note">
-          N/A는 수집되지 않았거나 해당 없는 값입니다. 질문·답변 원문과 회원·상담방 정보는 제공하지
-          않습니다.
+          미집계는 값을 보고받지 못한 항목입니다. 검색 안 함과 판정 안 함은 FAQ 검색과 판정을 거치지
+          않은 요청에 표시됩니다. 질문과 답변 원문, 회원과 상담방 정보는 제공하지 않습니다.
         </p>
       </section>
     </main>
@@ -912,6 +920,7 @@ select {
     overflow-wrap: anywhere;
     display: flex;
     flex-wrap: wrap;
+    align-items: baseline;
     gap: 4px 16px;
     padding-block: 6px;
     strong {
@@ -919,6 +928,10 @@ select {
     }
     span {
       color: var(--text-secondary);
+    }
+    .admin-model-call__order {
+      font-size: var(--type-caption);
+      white-space: nowrap;
     }
   }
 }
@@ -1107,6 +1120,10 @@ select {
   }
   .admin-summary__loading {
     grid-template-columns: repeat(2, 1fr);
+  }
+  // 순서 표시까지 한 줄에 두면 보이는 폭을 넘어 토큰을 아랫줄로 내린다.
+  .admin-model-call > span:last-child {
+    flex-basis: 100%;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -235,7 +235,7 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
           preview ? 'UI 미리보기' : '상담으로 돌아가기'
         }}</RouterLink
       >
-      <p>질풍노도 운영 관리</p>
+      <p>질풍노동 운영 관리</p>
     </aside>
     <main id="admin-main" class="admin-main">
       <header class="admin-header">

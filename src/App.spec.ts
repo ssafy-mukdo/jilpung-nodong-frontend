@@ -19,13 +19,13 @@ function createAppTestRouter() {
 
 afterEach(() => vi.restoreAllMocks())
 
-it('기본 경로에서 질풍노도 화면과 로그인 링크를 표시한다', async () => {
+it('기본 경로에서 질풍노동 화면과 로그인 링크를 표시한다', async () => {
   vi.spyOn(authApi, 'refresh').mockRejectedValue(new Error('세션 없음'))
   const { pinia, router } = createAppTestRouter()
   await router.push('/')
 
   const wrapper = mount(App, { global: { plugins: [pinia, router] } })
-  expect(wrapper.get('main h1').text()).toBe('질풍노도')
+  expect(wrapper.get('main h1').text()).toBe('질풍노동')
   expect(wrapper.get('a[href="/login"]').text()).toBe('로그인')
   wrapper.unmount()
 })

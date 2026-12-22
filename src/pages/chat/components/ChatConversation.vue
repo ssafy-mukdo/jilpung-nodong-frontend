@@ -223,10 +223,10 @@ function toggleSources(id: number) {
           <article
             class="message"
             :class="{ 'message--user': message.messageRole === 'USER' }"
-            :aria-label="message.messageRole === 'USER' ? '내 질문' : '질풍노도 답변'"
+            :aria-label="message.messageRole === 'USER' ? '내 질문' : '질풍노동 답변'"
           >
             <div v-if="message.messageRole === 'ASSISTANT'" class="message__author">
-              <span><Wind :size="24" aria-hidden="true" /></span><strong>질풍노도</strong>
+              <span><Wind :size="24" aria-hidden="true" /></span><strong>질풍노동</strong>
             </div>
             <div class="message__row">
               <div class="message__bubble">
