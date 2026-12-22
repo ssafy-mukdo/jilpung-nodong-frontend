@@ -137,6 +137,9 @@ function retry(title: globalThis.HTMLElement | null) {
           class="admin-sidebar__selected"
           ><BarChart3 :size="20" aria-hidden="true" />관리자 통계</RouterLink
         >
+        <RouterLink :to="{ name: preview ? 'admin-evaluation-preview' : 'admin-evaluations' }"
+          >답변 비교</RouterLink
+        >
       </nav>
       <RouterLink class="admin-sidebar__back" :to="{ name: preview ? 'ui-preview' : 'chat' }"
         ><ArrowLeft :size="18" aria-hidden="true" />{{
@@ -1110,5 +1113,9 @@ select {
   .admin-detail {
     animation: none;
   }
+}
+// 아이콘이 없는 링크의 글자를 위 링크의 글자 시작선에 맞춘다.
+.admin-sidebar nav a + a {
+  padding-inline-start: 44px;
 }
 </style>

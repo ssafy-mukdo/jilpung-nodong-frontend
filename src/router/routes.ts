@@ -12,6 +12,12 @@ export const routes: RouteRecordRaw[] = [
     component: loadAdminPage,
     meta: { requiresAuth: true, requiresAdmin: true },
   },
+  {
+    path: '/admin/evaluations',
+    name: 'admin-evaluations',
+    component: () => import('@/pages/admin/AdminEvaluationPage.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true },
+  },
   { path: '/403', name: 'forbidden', component: () => import('@/pages/error/ForbiddenPage.vue') },
   { path: '/', name: 'home', component: HomePage, meta: { guestOnly: true } },
   {
@@ -51,6 +57,11 @@ if (import.meta.env.DEV) {
     path: '/dev/admin',
     name: 'admin-preview',
     component: () => import('@/pages/admin/AdminPreviewPage.vue'),
+  })
+  routes.push({
+    path: '/dev/admin/evaluations',
+    name: 'admin-evaluation-preview',
+    component: () => import('@/pages/admin/AdminEvaluationPreviewPage.vue'),
   })
   routes.push({
     path: '/dev/ui',
