@@ -5,6 +5,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import type { listChatRooms } from '@/api/chatRoomApi'
 import BrandSignature from '@/components/common/BrandSignature.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import { useKeepFocus } from '@/composables/useKeepFocus'
 import {
   EVALUATION_CONTENT_MAX_LENGTH,
   type AdminEvaluationProvider,
@@ -89,6 +90,49 @@ async function selectHistory(evaluationId: string, event: globalThis.Event) {
   const active = globalThis.document.activeElement
   // 불러오는 동안 다른 곳으로 초점을 옮겼으면 그대로 둔다.
   if (active === trigger || active === globalThis.document.body) resultHeading.value?.focus()
+}
+
+// 끼워 넣거나 aria-busy 안에 둔 안내는 읽히지 않을 수 있어 바깥의 상시 status에서 알린다.
+const roomsAnnouncement = computed(() =>
+  roomsLoading.value && !rooms.value.length ? '상담방 목록을 불러오는 중입니다.' : '',
+)
+const resultAnnouncement = computed(() => {
+  if (comparing.value)
+    return '두 방식으로 답변을 만드는 중입니다. 최대 2분 30초가 걸릴 수 있습니다.'
+  return detailLoading.value ? '저장된 결과를 불러오는 중입니다.' : ''
+})
+const historyAnnouncement = computed(() =>
+  historyLoading.value ? '비교 이력을 불러오는 중입니다.' : '',
+)
+
+const keepFocus = useKeepFocus()
+const roomSelect = useTemplateRef<globalThis.HTMLSelectElement>('roomSelect')
+function pressRoomButton(load: () => unknown) {
+  void keepFocus(() => roomSelect.value, load)
+}
+// 실행 버튼과 닫기 버튼은 누른 뒤 비활성화되거나 사라지므로 결과 제목으로 옮긴다.
+function pressResultButton(action: () => unknown) {
+  void keepFocus(() => resultHeading.value, action)
+}
+const historySection = useTemplateRef<globalThis.HTMLElement>('historySection')
+const historyHeading = useTemplateRef<globalThis.HTMLElement>('historyHeading')
+// 처음부터 다시 불러오면 누른 버튼이 사라지거나 비활성화되므로 이력 제목으로 옮긴다.
+function reloadHistory(load: () => unknown) {
+  void keepFocus(() => historyHeading.value, load)
+}
+// 누른 버튼이 사라지면 남은 버튼, 새로 붙은 첫 행, 이력 제목 순서로 옮긴다.
+function appendHistory(load: () => unknown) {
+  const firstNewRow = history.value.length
+  void keepFocus(() => {
+    const section = historySection.value
+    return (
+      section?.querySelector<globalThis.HTMLElement>(
+        '.admin-feedback button, .eval-history__more',
+      ) ??
+      section?.querySelectorAll<globalThis.HTMLElement>('.eval-history__question')[firstNewRow] ??
+      historyHeading.value
+    )
+  }, load)
 }
 
 const contentDescribedBy = computed(() =>
@@ -180,15 +224,17 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
         >
       </p>
 
+      <p class="admin-sr-only" role="status">{{ roomsAnnouncement }}</p>
       <section class="eval-section" aria-labelledby="eval-form-heading">
         <div class="eval-section__heading">
           <h2 id="eval-form-heading">새 비교</h2>
         </div>
-        <form class="eval-form" novalidate @submit.prevent="compare">
+        <form class="eval-form" novalidate @submit.prevent="pressResultButton(compare)">
           <div class="eval-field">
             <label for="eval-room">상담방</label>
             <select
               id="eval-room"
+              ref="roomSelect"
               v-model="roomId"
               :disabled="comparing"
               :aria-invalid="fieldErrors.roomId ? true : undefined"
@@ -202,15 +248,15 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
             <p v-if="fieldErrors.roomId" id="eval-room-error" class="admin-error" role="alert">
               {{ fieldErrors.roomId }}
             </p>
-            <p v-if="roomsLoading && !rooms.length" class="eval-hint" role="status">
-              상담방 목록을 불러오는 중입니다.
+            <p v-if="roomsAnnouncement" class="eval-hint" aria-hidden="true">
+              {{ roomsAnnouncement }}
             </p>
             <p v-if="roomsError" class="admin-error" role="alert">{{ roomsError }}</p>
             <BaseButton
               v-if="roomsError && !roomsMoreFailed"
               variant="secondary"
               :disabled="comparing"
-              @click="loadRooms"
+              @click="pressRoomButton(loadRooms)"
               >상담방 다시 불러오기</BaseButton
             >
             <p v-if="!roomsLoading && !roomsError && !rooms.length" class="eval-hint">
@@ -222,7 +268,7 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
               variant="secondary"
               :loading="roomsLoading"
               :disabled="comparing"
-              @click="loadMoreRooms"
+              @click="pressRoomButton(loadMoreRooms)"
               >상담방 더 보기</BaseButton
             >
           </div>
@@ -264,6 +310,7 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
         </form>
       </section>
 
+      <p class="admin-sr-only" role="status">{{ resultAnnouncement }}</p>
       <section
         class="eval-section"
         aria-labelledby="eval-result-heading"
@@ -273,15 +320,14 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
           <h2 id="eval-result-heading" ref="resultHeading" tabindex="-1">비교 결과</h2>
           <template v-if="detail && detailSource === 'history' && !comparing">
             <span class="eval-hint">이력에서 불러온 결과</span>
-            <BaseButton variant="secondary" @click="closeDetail">닫기</BaseButton>
+            <BaseButton variant="secondary" @click="pressResultButton(closeDetail)"
+              >닫기</BaseButton
+            >
           </template>
         </div>
         <p v-if="detailError" class="admin-error" role="alert">{{ detailError }}</p>
-        <p v-if="comparing" class="admin-feedback" role="status">
-          두 방식으로 답변을 만드는 중입니다. 최대 2분 30초가 걸릴 수 있습니다.
-        </p>
-        <p v-else-if="detailLoading" class="admin-feedback" role="status">
-          저장된 결과를 불러오는 중입니다.
+        <p v-if="resultAnnouncement" class="admin-feedback" aria-hidden="true">
+          {{ resultAnnouncement }}
         </p>
         <template v-else-if="detail">
           <div class="eval-question">
@@ -383,24 +429,30 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
         </p>
       </section>
 
-      <section class="eval-section" aria-labelledby="eval-history-heading">
+      <p class="admin-sr-only" role="status">{{ historyAnnouncement }}</p>
+      <section ref="historySection" class="eval-section" aria-labelledby="eval-history-heading">
         <div class="eval-section__heading">
-          <h2 id="eval-history-heading">내 비교 이력</h2>
+          <h2 id="eval-history-heading" ref="historyHeading" tabindex="-1">내 비교 이력</h2>
           <BaseButton
             v-if="!historyError || historyMoreFailed"
             variant="secondary"
             :disabled="comparing || historyLoading"
-            @click="refreshHistory"
+            @click="reloadHistory(refreshHistory)"
             >새로고침</BaseButton
           >
         </div>
         <div v-if="historyError" class="admin-feedback" role="alert">
           <p>{{ historyError }}</p>
-          <BaseButton variant="secondary" :disabled="comparing" @click="retryHistory"
+          <BaseButton
+            variant="secondary"
+            :disabled="comparing"
+            @click="historyMoreFailed ? appendHistory(retryHistory) : reloadHistory(retryHistory)"
             >다시 시도</BaseButton
           >
         </div>
-        <p v-if="historyLoading" class="eval-hint" role="status">비교 이력을 불러오는 중입니다.</p>
+        <p v-if="historyAnnouncement" class="eval-hint" aria-hidden="true">
+          {{ historyAnnouncement }}
+        </p>
         <p v-else-if="!historyError && !history.length" class="eval-hint">
           아직 비교 이력이 없습니다.
         </p>
@@ -448,7 +500,7 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
           variant="secondary"
           :loading="historyLoadingMore"
           :disabled="comparing"
-          @click="loadMoreHistory"
+          @click="appendHistory(loadMoreHistory)"
           >더 보기</BaseButton
         >
       </section>
@@ -805,6 +857,7 @@ textarea {
     background: #f7e8e8;
   }
 }
+.admin-sr-only,
 .admin-page__skip:not(:focus) {
   position: absolute;
   inset-block-start: 0;
