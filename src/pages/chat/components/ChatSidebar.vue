@@ -200,7 +200,12 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
     <footer class="chat-sidebar__account">
       <div class="chat-sidebar__member">
         <span class="chat-sidebar__avatar" aria-hidden="true">{{ initial }}</span>
-        <span class="chat-sidebar__nickname" :title="nickname">{{ nickname }}</span>
+        <div class="chat-sidebar__identity">
+          <span class="chat-sidebar__nickname" :title="nickname">{{ nickname }}</span>
+          <RouterLink class="chat-sidebar__settings" :to="{ name: 'member' }">
+            회원정보 관리
+          </RouterLink>
+        </div>
       </div>
       <BaseButton
         class="chat-sidebar__logout"
@@ -436,6 +441,29 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
   border-radius: 50%;
   color: var(--on-brand);
   background: var(--brand-navy);
+}
+
+.chat-sidebar__identity {
+  display: grid;
+  justify-items: start;
+  min-inline-size: 0;
+}
+
+.chat-sidebar__nickname {
+  max-inline-size: 100%;
+}
+
+.chat-sidebar__settings {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 28px;
+  color: var(--brand-navy);
+  font-size: var(--type-caption);
+  text-underline-offset: 3px;
+
+  &:hover {
+    color: var(--brand-blue);
+  }
 }
 
 .chat-sidebar__logout {
