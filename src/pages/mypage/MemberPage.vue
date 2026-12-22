@@ -1,47 +1,40 @@
 <script setup lang="ts">
-import { ArrowLeft, Info } from '@lucide/vue'
-import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { ArrowLeft } from '@lucide/vue'
+import { nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { RouterLink, useRouter } from 'vue-router'
 import BrandSignature from '@/components/common/BrandSignature.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
-import { demoPassword, useMemberDemo } from './composables/useMemberDemo'
+import { useMemberProfile } from './composables/useMemberProfile'
 
-const route = useRoute()
-const preview = computed(() => route.name === 'member-preview')
-const returnRoute = computed(() => ({ name: preview.value ? 'ui-preview' : 'chat' }))
-const returnLabel = computed(() => (preview.value ? 'UI 미리보기로 돌아가기' : '상담으로 돌아가기'))
+const router = useRouter()
 
 const {
   member,
   loading,
   loadError,
-  withdrawn,
+  load,
   nickname,
   nicknameError,
   nicknameStatus,
-  password,
-  passwordErrors,
-  passwordStatus,
-  withdrawalPassword,
-  withdrawalError,
-  load,
+  nicknameFailure,
+  savingNickname,
   saveNickname,
   clearNicknameFeedback,
-  changePassword,
-  clearPasswordFeedback,
-  confirmWithdrawal,
+  withdrawalPassword,
+  withdrawalError,
+  withdrawalFailure,
+  withdrawing,
+  withdraw,
+  clearWithdrawalFeedback,
   resetWithdrawal,
-} = useMemberDemo(route.query.mockError === 'load')
+} = useMemberProfile()
 
 const dialogOpen = ref(false)
 const page = useTemplateRef<globalThis.HTMLElement>('page')
 const heading = useTemplateRef<globalThis.HTMLElement>('heading')
-const finishedHeading = useTemplateRef<globalThis.HTMLElement>('finishedHeading')
-const privacyMessageId = 'member-demo-notice'
-const demoPasswordId = 'member-demo-password'
 
 onMounted(() => {
   heading.value?.focus({ preventScroll: true })
@@ -58,22 +51,24 @@ async function focusField(id: string) {
 }
 
 async function submitNickname() {
-  if (!saveNickname()) await focusField('member-nickname')
+  if (!(await saveNickname()) && nicknameError.value) await focusField('member-nickname')
 }
 
-async function submitPassword() {
-  const field = changePassword()
-  if (field) await focusField(`member-password-${field}`)
+function setDialogOpen(open: boolean) {
+  if (!withdrawing.value) dialogOpen.value = open
+}
+
+// A second Escape closes a native dialog even when its cancel event is prevented.
+function keepOpenWhilePending(event: globalThis.KeyboardEvent) {
+  if (withdrawing.value) event.preventDefault()
 }
 
 async function submitWithdrawal() {
-  if (!confirmWithdrawal()) {
+  if (await withdraw()) {
+    await router.replace({ name: 'login', state: { withdrawn: true } })
+  } else if (withdrawalError.value) {
     await focusField('member-withdrawal-password')
-    return
   }
-  dialogOpen.value = false
-  await nextTick()
-  finishedHeading.value?.focus()
 }
 
 function retryLoad() {
@@ -87,25 +82,18 @@ function retryLoad() {
     <div class="member-page__masthead">
       <div class="member-page__header-inner">
         <BrandSignature class="member-page__brand" compact />
-        <RouterLink class="member-page__back" :to="returnRoute">
+        <RouterLink class="member-page__back" :to="{ name: 'chat' }">
           <ArrowLeft :size="18" aria-hidden="true" />
-          {{ returnLabel }}
+          상담으로 돌아가기
         </RouterLink>
       </div>
     </div>
 
     <main class="member-page__main">
       <h1 ref="heading" tabindex="-1">회원정보 관리</h1>
-      <p :id="privacyMessageId" class="member-page__notice">
-        <Info :size="19" aria-hidden="true" />
-        <span
-          ><strong>모의 화면</strong> · 예시 계정을 사용합니다. 실제 개인정보는 입력하지
-          마세요.</span
-        >
-      </p>
 
       <p class="member-page__sr-only" role="status">
-        {{ loading ? '예시 회원정보를 불러오는 중입니다.' : '' }}
+        {{ loading ? '회원정보를 불러오는 중입니다.' : '' }}
       </p>
       <div class="member-page__body" :aria-busy="loading">
         <div v-if="loading" class="member-page__loading">
@@ -129,13 +117,6 @@ function retryLoad() {
           </div>
         </div>
 
-        <div v-else-if="withdrawn" class="member-page__section">
-          <h2 ref="finishedHeading" tabindex="-1">회원 탈퇴 체험 완료</h2>
-          <p class="member-page__detail">
-            예시 회원정보를 닫았습니다. 실제 계정과 상담 내역은 유지됩니다.
-          </p>
-        </div>
-
         <template v-else-if="member">
           <section class="member-page__section" aria-labelledby="member-profile-title">
             <h2 id="member-profile-title">기본 정보</h2>
@@ -152,64 +133,16 @@ function retryLoad() {
                 label="닉네임"
                 hint="앞뒤 공백을 제외하고 2~20자를 입력해 주세요."
                 :error="nicknameError"
-                :aria-describedby="privacyMessageId"
+                :readonly="savingNickname"
                 required
                 autocomplete="off"
                 @update:model-value="clearNicknameFeedback"
               />
-              <BaseButton type="submit">닉네임 저장</BaseButton>
-              <p class="member-page__status" role="status">{{ nicknameStatus }}</p>
-            </form>
-          </section>
-
-          <section class="member-page__section" aria-labelledby="member-password-title">
-            <div>
-              <h2 id="member-password-title">비밀번호 변경</h2>
-              <p :id="demoPasswordId" class="member-page__detail">
-                데모 비밀번호 <strong>{{ demoPassword }}</strong>
+              <BaseButton type="submit" :loading="savingNickname">닉네임 저장</BaseButton>
+              <p v-if="nicknameFailure" class="member-page__error" role="alert">
+                {{ nicknameFailure }}
               </p>
-            </div>
-            <form
-              class="member-page__fields"
-              aria-labelledby="member-password-title"
-              autocomplete="off"
-              novalidate
-              @submit.prevent="submitPassword"
-            >
-              <BaseInput
-                id="member-password-current"
-                v-model="password.current"
-                label="현재 비밀번호"
-                type="password"
-                autocomplete="off"
-                :aria-describedby="demoPasswordId"
-                :error="passwordErrors.current"
-                required
-                @update:model-value="clearPasswordFeedback('current')"
-              />
-              <BaseInput
-                id="member-password-next"
-                v-model="password.next"
-                label="새 비밀번호"
-                type="password"
-                autocomplete="off"
-                hint="8자 이상, UTF-8 기준 72바이트 이하"
-                :error="passwordErrors.next"
-                required
-                @update:model-value="clearPasswordFeedback('next')"
-              />
-              <BaseInput
-                id="member-password-confirmation"
-                v-model="password.confirmation"
-                label="새 비밀번호 확인"
-                type="password"
-                autocomplete="off"
-                :error="passwordErrors.confirmation"
-                required
-                @update:model-value="clearPasswordFeedback('confirmation')"
-              />
-              <BaseButton type="submit" variant="secondary">비밀번호 변경</BaseButton>
-              <p class="member-page__status" role="status">{{ passwordStatus }}</p>
+              <p class="member-page__status" role="status">{{ nicknameStatus }}</p>
             </form>
           </section>
 
@@ -217,7 +150,7 @@ function retryLoad() {
             <h2 id="member-withdrawal-title">회원 탈퇴</h2>
             <div class="member-page__fields">
               <p class="member-page__detail">
-                데모 비밀번호로 탈퇴 확인 절차를 체험할 수 있습니다.
+                탈퇴하면 계정과 상담 내역이 삭제되며 되돌릴 수 없습니다.
               </p>
               <BaseButton
                 class="member-page__withdrawal"
@@ -232,33 +165,48 @@ function retryLoad() {
       </div>
     </main>
 
-    <BaseDialog v-model="dialogOpen" title="회원 탈퇴 확인">
-      <p class="member-page__dialog-copy">
-        데모 비밀번호 <strong>{{ demoPassword }}</strong>를 입력하면 체험이 종료됩니다. 실제 계정과
-        상담 내역은 유지됩니다.
+    <BaseDialog
+      :model-value="dialogOpen"
+      title="회원 탈퇴 확인"
+      aria-describedby="member-withdrawal-warning"
+      @update:model-value="setDialogOpen"
+      @keydown.esc="keepOpenWhilePending"
+    >
+      <p id="member-withdrawal-warning" class="member-page__dialog-copy">
+        비밀번호를 입력하면 회원 탈퇴가 진행됩니다. 계정과 상담 내역은 삭제되며 되돌릴 수 없습니다.
       </p>
-      <form
-        id="member-withdrawal-form"
-        autocomplete="off"
-        novalidate
-        @submit.prevent="submitWithdrawal"
-      >
+      <form id="member-withdrawal-form" novalidate @submit.prevent="submitWithdrawal">
         <BaseInput
           id="member-withdrawal-password"
           v-model="withdrawalPassword"
-          label="데모 비밀번호"
+          label="비밀번호"
           type="password"
-          autocomplete="off"
+          autocomplete="current-password"
           :error="withdrawalError"
+          :readonly="withdrawing"
           required
-          @update:model-value="withdrawalError = ''"
+          @update:model-value="clearWithdrawalFeedback"
         />
+        <p
+          v-if="withdrawalFailure"
+          class="member-page__error member-page__dialog-error"
+          role="alert"
+        >
+          {{ withdrawalFailure }}
+        </p>
       </form>
       <template #footer>
-        <BaseButton variant="secondary" @click="dialogOpen = false">취소</BaseButton>
-        <BaseButton variant="danger" type="submit" form="member-withdrawal-form"
-          >탈퇴 확인</BaseButton
+        <BaseButton variant="secondary" :disabled="withdrawing" @click="dialogOpen = false">
+          취소
+        </BaseButton>
+        <BaseButton
+          variant="danger"
+          type="submit"
+          form="member-withdrawal-form"
+          :loading="withdrawing"
         >
+          탈퇴 확인
+        </BaseButton>
       </template>
     </BaseDialog>
   </div>
@@ -316,30 +264,11 @@ function retryLoad() {
   padding-block: clamp(24px, 5vw, 52px) 56px;
 
   h1 {
-    margin: 0;
+    margin: 0 0 var(--space-6);
     color: var(--brand-navy);
     font-size: clamp(1.75rem, 3.2vw, var(--type-heading));
     line-height: 1.3;
     letter-spacing: -0.025em;
-  }
-}
-
-.member-page__notice {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  width: fit-content;
-  margin: var(--space-4) 0 var(--space-6);
-  border-radius: var(--radius-control);
-  padding: var(--space-2) var(--space-3);
-  background: var(--selected);
-  color: var(--selected-text);
-  font-size: var(--type-label);
-
-  svg {
-    align-self: flex-start;
-    flex: none;
-    margin-block-start: 3px;
   }
 }
 
@@ -388,12 +317,12 @@ function retryLoad() {
   font-size: var(--type-label);
 }
 
-h2 + .member-page__detail {
-  margin-block-start: var(--space-2);
-}
-
 .member-page__dialog-copy {
   margin-block: var(--space-2) var(--space-4);
+}
+
+.member-page__dialog-error {
+  margin-block-start: var(--space-3);
 }
 
 .member-page__status,

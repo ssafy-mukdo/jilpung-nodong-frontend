@@ -132,6 +132,17 @@ export const useAuthStore = defineStore('auth', () => {
     await queueCookieRequest(authApi.logout)
   }
 
+  // Withdrawal already expired the refresh cookie on the server, so only local state is cleared.
+  function endSession() {
+    clearSession()
+    initialized.value = true
+  }
+
+  // Chat watchers treat a new member object as another session, so only the property changes.
+  function updateNickname(nickname: string) {
+    if (member.value) member.value.nickname = nickname
+  }
+
   function expireSession(currentSession: number) {
     if (currentSession !== session) return
     const wasAuthenticated = isAuthenticated.value
@@ -263,6 +274,8 @@ export const useAuthStore = defineStore('auth', () => {
     initialize,
     login,
     logout,
+    endSession,
+    updateNickname,
     installInterceptors,
     authenticatedFetch,
   }

@@ -57,5 +57,4 @@ if (import.meta.env.DEV) {
     name: 'ui-preview',
     component: () => import('@/pages/preview/UiPreviewPage.vue'),
   })
-  routes.push({ path: '/dev/member', name: 'member-preview', component: loadMemberPage })
 }

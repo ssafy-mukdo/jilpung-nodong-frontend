@@ -12,7 +12,6 @@ import { useChatRoomStore } from '@/stores/chatRoomStore'
 import { CHAT_ROOM_TITLE_MAX_LENGTH } from '@/types/chatRoom'
 import ChatSidebar from './components/ChatSidebar.vue'
 import ChatConversation from './components/ChatConversation.vue'
-import { clearDrafts } from './drafts'
 
 const auth = useAuthStore()
 const chat = useChatRoomStore()
@@ -47,7 +46,6 @@ const detailError = ref('')
 const canRetryDetail = ref(false)
 const reloadDetail = ref(0)
 const logoutPending = ref(false)
-watch(() => auth.member?.memberId, clearDrafts)
 
 type RoomAction = 'rename' | 'delete'
 type DialogAction = { kind: 'rename' | 'delete'; roomId: number; roomTitle: string }

@@ -5,8 +5,8 @@ import { RouterLink } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
 import { useAuthStore } from '@/stores/authStore'
+import { readDraft, writeDraft } from '@/stores/chatDrafts'
 import { useChatStream } from '../composables/useChatStream'
-import { clearDrafts, readDraft, writeDraft } from '../drafts'
 
 const props = defineProps<{ roomId?: number }>()
 const emit = defineEmits<{ created: [id: number] }>()
@@ -47,7 +47,6 @@ const dayFormatter = new Intl.DateTimeFormat('ko-KR', {
 watch(
   () => auth.member?.memberId,
   () => {
-    clearDrafts()
     draft.value = ''
   },
 )

@@ -10,7 +10,7 @@ import type { ErrorResponse } from '@/types/api'
 
 const router = useRouter()
 const auth = useAuthStore()
-const { signupComplete, sessionExpired, logoutFailed } = router.options.history.state
+const { signupComplete, sessionExpired, logoutFailed, withdrawn } = router.options.history.state
 const loginForm = useTemplateRef<globalThis.HTMLFormElement>('loginForm')
 const form = reactive({ email: '', password: '' })
 const errors = reactive({ email: '', password: '' })
@@ -87,7 +87,12 @@ async function handleSubmit() {
 
     await router.replace({
       name: 'chat',
-      state: { signupComplete: false, sessionExpired: false, logoutFailed: false },
+      state: {
+        signupComplete: false,
+        sessionExpired: false,
+        logoutFailed: false,
+        withdrawn: false,
+      },
     })
   } catch (error) {
     if (!active || router.currentRoute.value.name !== 'login') return
@@ -110,6 +115,7 @@ async function handleSubmit() {
     <p v-else-if="logoutFailed" class="login-notice" role="alert">
       서버에서 로그아웃을 완료하지 못했습니다. 이 화면에서는 로그아웃되었습니다.
     </p>
+    <p v-else-if="withdrawn" class="login-notice" role="status">회원 탈퇴가 완료되었습니다.</p>
     <p v-else-if="signupComplete" class="login-notice" role="status">
       회원가입이 완료됐어요. 로그인해 주세요.
     </p>

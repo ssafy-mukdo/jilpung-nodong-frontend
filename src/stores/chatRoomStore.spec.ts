@@ -3,6 +3,7 @@ import { createPinia, disposePinia } from 'pinia'
 import type { Pinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as chatRoomApi from '@/api/chatRoomApi'
+import { clearDrafts, readDraft, readSubmission, writeDraft, writeSubmission } from './chatDrafts'
 import type { ChatRoom, ChatRoomPage } from '@/types/chatRoom'
 import { useAuthStore } from './authStore'
 import { useChatRoomStore } from './chatRoomStore'
@@ -58,6 +59,44 @@ describe('채팅방 스토어', () => {
   })
 
   afterEach(() => disposePinia(pinia))
+
+  describe('세션 경계와 상담 초안', () => {
+    beforeEach(() => {
+      clearDrafts()
+      writeDraft(0, '새 상담 초안')
+      writeDraft(1, '1번 방 초안')
+      writeSubmission(1, '확인 중인 질문')
+    })
+
+    it.each([
+      ['세션 종료', () => auth.endSession()],
+      [
+        '다른 회원 객체로 교체',
+        () => {
+          auth.member = {
+            memberId: 2,
+            email: 'two@example.com',
+            nickname: '둘',
+            memberRole: 'USER',
+          }
+        },
+      ],
+    ])('%s되면 상담 초안과 확인 중인 질문을 비운다', (_, changeSession) => {
+      changeSession()
+
+      expect([readDraft(0), readDraft(1), readSubmission(1)]).toEqual(['', '', ''])
+    })
+
+    it('닉네임만 바뀌면 상담 초안과 확인 중인 질문을 유지한다', () => {
+      auth.updateNickname('새 닉네임')
+
+      expect([readDraft(0), readDraft(1), readSubmission(1)]).toEqual([
+        '새 상담 초안',
+        '1번 방 초안',
+        '확인 중인 질문',
+      ])
+    })
+  })
 
   it('페이지 요청을 공유하고 실패한 다음 페이지를 재시도한다', async () => {
     const first = deferred<ChatRoomPage>()
