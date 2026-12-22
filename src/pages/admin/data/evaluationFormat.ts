@@ -1,9 +1,23 @@
-import type { EvaluationSource, EvaluationStatus } from '@/types/adminEvaluation'
+import type {
+  EvaluationCostRole,
+  EvaluationModelCost,
+  EvaluationSource,
+  EvaluationStatus,
+} from '@/types/adminEvaluation'
 import type { JevResult, MetricsResponseType } from '@/types/adminMetrics'
 
 // 0은 실제 0이므로 값이 없을 때만 이 표시를 쓴다.
 const EMPTY = '—'
 const numberFormat = new Intl.NumberFormat('ko-KR')
+// Intl은 십진 표기 기준으로 반올림(HALF_UP)하고 지수 표기를 쓰지 않는다.
+const usdSmallFormat = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 6,
+  maximumFractionDigits: 6,
+})
+const usdFormat = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
 const dateTimeFormat = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul',
   month: '2-digit',
@@ -52,6 +66,35 @@ export function formatCallsSaved(value: number | null | undefined) {
   return `${numberFormat.format(Math.abs(value))}회 ${value > 0 ? '감소' : '증가'}`
 }
 
+export function formatUsd(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value)) return EMPTY
+  if (!value) return '$0'
+  const small = usdSmallFormat.format(Math.abs(value))
+  if (small === '0.000000') return '$0.000001 미만'
+  // 반올림한 값이 1 이상이면 두 자리로 줄인다. 두 번 반올림하지 않게 원래 값을 쓴다.
+  const amount = small.startsWith('0.') ? small : usdFormat.format(Math.abs(value))
+  return `${value < 0 ? '-' : ''}$${amount}`
+}
+
+export function formatCostSaved(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value)) return EMPTY
+  if (!value) return '$0'
+  return `${formatUsd(Math.abs(value))} ${value > 0 ? '절감' : '증가'}`
+}
+
+export function formatModelTokens({
+  inputTokens,
+  outputTokens,
+  totalTokens,
+}: Pick<EvaluationModelCost, 'inputTokens' | 'outputTokens' | 'totalTokens'>) {
+  if (inputTokens != null && outputTokens != null) {
+    return `입력 ${formatCount(inputTokens)}, 출력 ${formatCount(outputTokens)} 토큰`
+  }
+  if (totalTokens != null) return `${formatCount(totalTokens)} 토큰`
+  if (inputTokens != null) return `입력 ${formatCount(inputTokens)} 토큰`
+  return outputTokens == null ? '토큰 미측정' : `출력 ${formatCount(outputTokens)} 토큰`
+}
+
 export function formatKstDateTime(iso: string | null | undefined) {
   const date = new Date(iso ?? '')
   return Number.isNaN(date.getTime()) ? EMPTY : dateTimeFormat.format(date)
@@ -72,6 +115,11 @@ const sourceTypeLabels: Record<EvaluationSource['type'], string> = {
   FAQ: 'FAQ',
   RULING: '질의회시',
 }
+const costRoleLabels: Record<EvaluationCostRole, string> = {
+  ANSWER: '답변 생성',
+  DECISION: 'FAQ 판정',
+  EMBEDDING: 'FAQ 검색 임베딩',
+}
 const errorLabels: Record<string, string> = {
   AI_UNAVAILABLE: 'AI 응답을 받지 못했습니다',
   TOOL_UNAVAILABLE: '자료 검색 도구를 사용할 수 없습니다',
@@ -91,6 +139,10 @@ export function decisionLabel(status: JevResult | null | undefined) {
 
 export function sourceTypeLabel(type: EvaluationSource['type'] | null | undefined) {
   return type == null ? EMPTY : (sourceTypeLabels[type] ?? type)
+}
+
+export function costRoleLabel(role: EvaluationModelCost['role']) {
+  return costRoleLabels[role as EvaluationCostRole] ?? role
 }
 
 export function errorCodeLabel(code: string | null | undefined) {

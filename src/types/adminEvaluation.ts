@@ -4,7 +4,16 @@ export const EVALUATION_CONTENT_MAX_LENGTH = 2000
 
 export type EvaluationStatus = 'SUCCESS' | 'PARTIAL' | 'FAILED'
 export type AdminEvaluationScenario =
-  'faq' | 'llm' | 'partial' | 'failed' | 'unmeasured' | 'empty' | 'forbidden'
+  | 'faq'
+  | 'llm'
+  | 'partial'
+  | 'failed'
+  | 'unmeasured'
+  | 'nocost'
+  | 'costup'
+  | 'unpriced'
+  | 'empty'
+  | 'forbidden'
 
 export interface EvaluationSource {
   type: 'FAQ' | 'RULING'
@@ -24,6 +33,25 @@ export interface EvaluationFaq {
   embeddingTokens: number | null
 }
 
+export type EvaluationCostRole = 'ANSWER' | 'DECISION' | 'EMBEDDING'
+
+export interface EvaluationModelCost {
+  // 모르는 값은 원문 그대로 표시한다.
+  role: EvaluationCostRole | (string & {})
+  model: string
+  inputTokens: number | null
+  outputTokens: number | null
+  totalTokens: number | null
+  costUsd: number | null
+}
+
+export interface EvaluationCost {
+  currency: string
+  totalCostUsd: number | null
+  hasUnpricedModel: boolean
+  models: EvaluationModelCost[]
+}
+
 export interface EvaluationResult {
   status: 'SUCCESS' | 'FAILED'
   responseType: MetricsResponseType | null
@@ -35,6 +63,8 @@ export interface EvaluationResult {
   outputTokens: number | null
   faq: EvaluationFaq | null
   errorCode: string | null
+  // 비용을 주기 전의 서버는 키 자체가 없다.
+  cost?: EvaluationCost | null
 }
 
 export interface EvaluationBase {
@@ -48,6 +78,8 @@ export interface EvaluationComparison {
   llmCallsSaved: number | null
   llmTokenReductionPct: number | null
   latencyReductionPct: number | null
+  costSavedUsd?: number | null
+  costReductionPct?: number | null
 }
 
 export interface EvaluationDetail extends EvaluationBase {

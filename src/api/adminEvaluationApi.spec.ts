@@ -94,6 +94,76 @@ it('sources가 null이면 빈 배열로 바꾼다', async () => {
   await expect(adminEvaluationApi.detail('f8d910c2')).resolves.toEqual(detail)
 })
 
+it('cost.models가 배열이 아니면 빈 배열로 바꾸고 null인 cost는 그대로 둔다', async () => {
+  const cost = { currency: 'USD', totalCostUsd: null, hasUnpricedModel: false }
+  respond({
+    success: true,
+    data: {
+      ...detail,
+      baseline: { sources: [], cost: { ...cost, models: null } },
+      optimized: { sources: [], cost: null },
+    },
+  })
+
+  const expected = {
+    ...detail,
+    baseline: { sources: [], cost: { ...cost, models: [] } },
+    optimized: { sources: [], cost: null },
+  }
+  await expect(adminEvaluationApi.compare({ roomId: 1, content: '질문' })).resolves.toStrictEqual(
+    expected,
+  )
+  await expect(adminEvaluationApi.detail('f8d910c2')).resolves.toStrictEqual(expected)
+})
+
+it('cost.models에서 객체가 아닌 원소는 뺀다', async () => {
+  const cost = { currency: 'USD', totalCostUsd: 0.000019, hasUnpricedModel: false }
+  const row = { role: 'DECISION', model: 'gemini-decision-1', costUsd: 0.000019 }
+  respond({
+    success: true,
+    data: { ...detail, optimized: { sources: [], cost: { ...cost, models: [null, 'x', row] } } },
+  })
+
+  const result = await adminEvaluationApi.detail('f8d910c2')
+
+  expect(result.optimized.cost).toStrictEqual({ ...cost, models: [row] })
+})
+
+it('cost의 모델 행과 비용 비교 값은 그대로 통과한다', async () => {
+  const cost = {
+    currency: 'USD',
+    totalCostUsd: 0.000019,
+    hasUnpricedModel: false,
+    models: [
+      {
+        role: 'DECISION',
+        model: 'gemini-decision-1',
+        inputTokens: null,
+        outputTokens: null,
+        totalTokens: 310,
+        costUsd: 0.000019,
+      },
+    ],
+  }
+  const data = {
+    ...detail,
+    optimized: { sources: [], cost },
+    comparison: { costSavedUsd: -0.000019, costReductionPct: -4.86 },
+  }
+  respond({ success: true, data })
+
+  await expect(adminEvaluationApi.detail('f8d910c2')).resolves.toStrictEqual(data)
+})
+
+it('cost 키가 없는 응답은 키를 만들지 않고 통과시킨다', async () => {
+  respond({ success: true, data: detail })
+
+  const result = await adminEvaluationApi.detail('f8d910c2')
+
+  expect(result.baseline).not.toHaveProperty('cost')
+  expect(result.optimized).not.toHaveProperty('cost')
+})
+
 it('성공 응답이 아니거나 형식이 다른 응답은 실패로 처리한다', async () => {
   for (const data of [
     { success: false, data: null },

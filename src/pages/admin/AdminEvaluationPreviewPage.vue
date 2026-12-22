@@ -11,6 +11,9 @@ const scenario =
   scenarioValue === 'partial' ||
   scenarioValue === 'failed' ||
   scenarioValue === 'unmeasured' ||
+  scenarioValue === 'nocost' ||
+  scenarioValue === 'costup' ||
+  scenarioValue === 'unpriced' ||
   scenarioValue === 'empty' ||
   scenarioValue === 'forbidden'
     ? scenarioValue

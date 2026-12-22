@@ -60,6 +60,45 @@ const optimized = {
   errorCode: null,
 }
 
+// 비용을 주는 서버의 값이다. 금액은 손으로 적고 토큰은 같은 fixture의 토큰 필드와 맞춘다.
+const answerCost = (
+  inputTokens: number | null,
+  outputTokens: number | null,
+  costUsd: number | null,
+) => ({
+  role: 'ANSWER',
+  model: 'gpt-4.1-mini',
+  inputTokens,
+  outputTokens,
+  totalTokens: inputTokens == null || outputTokens == null ? null : inputTokens + outputTokens,
+  costUsd,
+})
+
+const decisionCost = (totalTokens: number | null, costUsd: number | null) => ({
+  role: 'DECISION',
+  model: 'gemini-decision-1',
+  inputTokens: null,
+  outputTokens: null,
+  totalTokens,
+  costUsd,
+})
+
+const embeddingCost = (tokens: number, costUsd: number) => ({
+  role: 'EMBEDDING',
+  model: 'text-embedding-3-small',
+  inputTokens: tokens,
+  outputTokens: 0,
+  totalTokens: tokens,
+  costUsd,
+})
+
+const cost = (totalCostUsd: number | null, hasUnpricedModel: boolean, ...models: object[]) => ({
+  currency: 'USD',
+  totalCostUsd,
+  hasUnpricedModel,
+  models,
+})
+
 const failed = (errorCode: string) => ({
   status: 'FAILED',
   responseType: null,
@@ -71,15 +110,19 @@ const failed = (errorCode: string) => ({
   outputTokens: null,
   faq: null,
   errorCode,
+  cost: null,
 })
 
 const noComparison = {
   llmCallsSaved: null,
   llmTokenReductionPct: null,
   latencyReductionPct: null,
+  costSavedUsd: null,
+  costReductionPct: null,
 }
 
-export const faqDetail = {
+// 비용을 주기 전 서버의 응답이다. 비용 키가 아예 없다.
+export const noCostDetail = {
   evaluationId: 'f8d910c2-d326-43b9-82a3-456bbf2d2917',
   createdAt: '2026-12-22T03:00:00.123456Z',
   content: question,
@@ -89,7 +132,21 @@ export const faqDetail = {
   comparison: { llmCallsSaved: 2, llmTokenReductionPct: 100, latencyReductionPct: 85 },
 }
 
-// 명세 2절 "실행 및 상세 조회 응답 예시"를 그대로 옮겼다.
+export const faqDetail = {
+  ...noCostDetail,
+  baseline: { ...baseline, cost: cost(0.000391, false, answerCost(1800, 200, 0.000391)) },
+  optimized: {
+    ...optimized,
+    cost: cost(0.000021, false, decisionCost(620, 0.000019), embeddingCost(24, 0.000002)),
+  },
+  comparison: {
+    ...noCostDetail.comparison,
+    costSavedUsd: 0.00037,
+    costReductionPct: 94.62915601023018,
+  },
+}
+
+// 명세 2절 "실행 및 상세 조회 응답 예시"를 그대로 옮겼다. 비용은 비용 계약의 확정 단가로 덧붙였다.
 export const a01Detail = {
   evaluationId: '20248591-e211-4fa4-8dfa-541e526536fb',
   createdAt: '2026-12-22T07:19:25.926587Z',
@@ -107,6 +164,7 @@ export const a01Detail = {
     outputTokens: 127,
     faq: null,
     errorCode: null,
+    cost: cost(0.000882, false, answerCost(1697, 127, 0.000882)),
   },
   optimized: {
     status: 'SUCCESS',
@@ -128,11 +186,14 @@ export const a01Detail = {
       embeddingTokens: 38,
     },
     errorCode: null,
+    cost: cost(0.00004876, false, decisionCost(480, 0.000048), embeddingCost(38, 0.00000076)),
   },
   comparison: {
     llmCallsSaved: 2,
     llmTokenReductionPct: 100,
     latencyReductionPct: 71.0948608572009,
+    costSavedUsd: 0.00083324,
+    costReductionPct: 94.47165532879819,
   },
 }
 
@@ -161,6 +222,7 @@ export const c01Detail = {
     outputTokens: 265,
     faq: null,
     errorCode: null,
+    cost: cost(0.0020876, false, answerCost(4159, 265, 0.0020876)),
   },
   optimized: {
     status: 'SUCCESS',
@@ -181,11 +243,14 @@ export const c01Detail = {
       embeddingTokens: 38,
     },
     errorCode: null,
+    cost: cost(0.00200756, false, answerCost(3805, 303, 0.0020068), embeddingCost(38, 0.00000076)),
   },
   comparison: {
     llmCallsSaved: 0,
     llmTokenReductionPct: 7.142857142857142,
     latencyReductionPct: -13.788355625491738,
+    costSavedUsd: 0.00008004,
+    costReductionPct: 3.8340678290860324,
   },
 }
 
@@ -206,18 +271,61 @@ export const failedDetail = {
 
 export const unmeasuredDetail = {
   ...faqDetail,
-  baseline: { ...baseline, inputTokens: null },
+  baseline: {
+    ...baseline,
+    inputTokens: null,
+    cost: cost(null, true, answerCost(null, 200, null)),
+  },
   optimized: {
     ...optimized,
     outputTokens: null,
     faq: { ...optimized.faq, decisionTokens: null, embeddingTokens: 0 },
+    cost: cost(0, true, decisionCost(null, null), embeddingCost(0, 0)),
   },
-  comparison: { llmCallsSaved: 2, llmTokenReductionPct: null, latencyReductionPct: 85 },
+  comparison: {
+    llmCallsSaved: 2,
+    llmTokenReductionPct: null,
+    latencyReductionPct: 85,
+    costSavedUsd: null,
+    costReductionPct: null,
+  },
 }
 
+// FAQ가 기각돼 답변 LLM까지 부르면 판정과 임베딩 비용만큼 개선 방식이 더 비싸다.
 export const increasedDetail = {
   ...faqDetail,
-  comparison: { llmCallsSaved: -1, llmTokenReductionPct: -25, latencyReductionPct: -40 },
+  optimized: {
+    ...faqDetail.optimized,
+    responseType: 'LLM',
+    llmCallCount: 3,
+    inputTokens: 1800,
+    outputTokens: 200,
+    faq: { ...optimized.faq, selectedFaqId: null, decisionStatus: 'REJECTED' },
+    cost: cost(
+      0.000412,
+      false,
+      answerCost(1800, 200, 0.000391),
+      decisionCost(620, 0.000019),
+      embeddingCost(24, 0.000002),
+    ),
+  },
+  comparison: {
+    llmCallsSaved: -1,
+    llmTokenReductionPct: -25,
+    latencyReductionPct: -40,
+    costSavedUsd: -0.000021,
+    costReductionPct: -5.370843989769821,
+  },
+}
+
+export const unpricedDetail = {
+  ...faqDetail,
+  optimized: {
+    ...faqDetail.optimized,
+    cost: cost(0.000002, true, decisionCost(620, null), embeddingCost(24, 0.000002)),
+  },
+  // 비용을 다 계산하지 못한 쪽이 있으면 서버는 비교 값을 주지 않는다.
+  comparison: { ...faqDetail.comparison, costSavedUsd: null, costReductionPct: null },
 }
 
 const longWord = `https://example.test/${'abcdefghij'.repeat(30)}`
@@ -232,14 +340,24 @@ export const longDetail = {
   ...faqDetail,
   content: longWord,
   baseline: {
-    ...baseline,
+    ...faqDetail.baseline,
     answer: longWord,
     // FAQ 출처는 문서번호와 답변일이 없으므로 긴 문서번호는 질의회시로 만든다.
     sources: [
       { ...source, type: 'RULING', title: longWord, docNo: longWord, answeredAt: '2024-05-14' },
     ],
   },
-  optimized: { ...optimized, answer: `${longWord}\n${longWord}` },
+  optimized: {
+    ...faqDetail.optimized,
+    answer: `${longWord}\n${longWord}`,
+    // 끊을 곳 없는 긴 모델명이 있어도 넘치지 않는지 본다.
+    cost: cost(
+      0.000021,
+      false,
+      { ...decisionCost(620, 0.000019), model: longWord },
+      embeddingCost(24, 0.000002),
+    ),
+  },
 }
 
 const summaryRow = {

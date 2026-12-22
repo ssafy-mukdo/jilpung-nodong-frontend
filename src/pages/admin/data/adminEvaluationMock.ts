@@ -2,14 +2,16 @@ import { AxiosError, CanceledError, type AxiosResponse } from 'axios'
 import type {
   AdminEvaluationProvider,
   AdminEvaluationScenario,
+  EvaluationCost,
   EvaluationDetail,
+  EvaluationModelCost,
   EvaluationResult,
   EvaluationSource,
 } from '@/types/adminEvaluation'
 import type { ChatRoom, ChatRoomPage } from '@/types/chatRoom'
 
 // 개발 서버 미리보기 전용. [목업] 표시로 운영 빌드에 섞이지 않았는지 확인한다.
-type Kind = 'faq' | 'llm' | 'partial' | 'failed' | 'unmeasured'
+type Kind = 'faq' | 'llm' | 'partial' | 'failed' | 'unmeasured' | 'nocost' | 'costup' | 'unpriced'
 type Outcome = Pick<EvaluationDetail, 'status' | 'baseline' | 'optimized' | 'comparison'>
 
 const SHORT_DELAY_MS = 150
@@ -37,6 +39,62 @@ const rulingSource = (): EvaluationSource => ({
   answeredAt: '2024-05-14',
 })
 
+// 모델 행의 금액은 비용 계약의 예시 값이다.
+const answerCost = (): EvaluationModelCost => ({
+  role: 'ANSWER',
+  model: 'gpt-4.1-mini',
+  inputTokens: 1800,
+  outputTokens: 200,
+  totalTokens: 2000,
+  costUsd: 0.000391,
+})
+const decisionCost = (totalTokens: number): EvaluationModelCost => ({
+  role: 'DECISION',
+  model: 'gemini-decision-1',
+  inputTokens: null,
+  outputTokens: null,
+  totalTokens,
+  costUsd: 0.000019,
+})
+const embeddingCost = (): EvaluationModelCost => ({
+  role: 'EMBEDDING',
+  model: 'text-embedding-3-small',
+  inputTokens: 24,
+  outputTokens: 0,
+  totalTokens: 24,
+  costUsd: 0.000002,
+})
+
+// 서버처럼 금액을 소수 여덟 자리로 맞춘다.
+const round8 = (value: number) => Math.round(value * 1e8) / 1e8
+
+function costOf(...models: EvaluationModelCost[]): EvaluationCost {
+  const priced = models.flatMap((row) => (row.costUsd == null ? [] : [row.costUsd]))
+  return {
+    currency: 'USD',
+    totalCostUsd: priced.length ? round8(priced.reduce((sum, value) => sum + value, 0)) : null,
+    hasUnpricedModel: priced.length < models.length,
+    models,
+  }
+}
+
+// 서버처럼 어느 한쪽이라도 비용을 다 계산하지 못했으면 비교하지 않는다.
+function withSavings(outcome: Outcome): Outcome {
+  const base = outcome.baseline.cost?.totalCostUsd
+  const optimized = outcome.optimized.cost?.totalCostUsd
+  const unpriced =
+    outcome.baseline.cost?.hasUnpricedModel || outcome.optimized.cost?.hasUnpricedModel
+  const saved = !unpriced && base && optimized != null ? round8(base - optimized) : null
+  return {
+    ...outcome,
+    comparison: {
+      ...outcome.comparison,
+      costSavedUsd: saved,
+      costReductionPct: saved == null ? null : (saved / base!) * 100,
+    },
+  }
+}
+
 const llmResult = (answer: string, latencyMs: number): EvaluationResult => ({
   status: 'SUCCESS',
   responseType: 'LLM',
@@ -48,6 +106,7 @@ const llmResult = (answer: string, latencyMs: number): EvaluationResult => ({
   outputTokens: 200,
   faq: null,
   errorCode: null,
+  cost: costOf(answerCost()),
 })
 const faqResult = (): EvaluationResult => ({
   status: 'SUCCESS',
@@ -68,6 +127,8 @@ const faqResult = (): EvaluationResult => ({
     embeddingTokens: 24,
   },
   errorCode: null,
+  // FAQ를 채택하면 답변 LLM을 부르지 않으므로 ANSWER 행이 없다.
+  cost: costOf(decisionCost(620), embeddingCost()),
 })
 const failedResult = (errorCode: string): EvaluationResult => ({
   status: 'FAILED',
@@ -81,6 +142,7 @@ const failedResult = (errorCode: string): EvaluationResult => ({
   outputTokens: null,
   faq: null,
   errorCode,
+  cost: null,
 })
 
 const baselineAnswer = () => llmResult('담당자의 수료 처리 후 발급할 수 있습니다.', 8000)
@@ -88,10 +150,13 @@ const noComparison = () => ({
   llmCallsSaved: null,
   llmTokenReductionPct: null,
   latencyReductionPct: null,
+  costSavedUsd: null,
+  costReductionPct: null,
 })
 
+// FAQ가 기각되면 판정과 임베딩 비용만큼 개선 방식이 더 비싸다.
 function llmOutcome(): Outcome {
-  return {
+  return withSavings({
     status: 'SUCCESS',
     baseline: baselineAnswer(),
     optimized: {
@@ -105,18 +170,20 @@ function llmOutcome(): Outcome {
         decisionTokens: 580,
         embeddingTokens: 24,
       },
+      cost: costOf(answerCost(), decisionCost(580), embeddingCost()),
     },
     comparison: { llmCallsSaved: 0, llmTokenReductionPct: 0, latencyReductionPct: -8 },
-  }
+  })
 }
 
 const outcomes: Record<Kind, () => Outcome> = {
-  faq: () => ({
-    status: 'SUCCESS',
-    baseline: { ...baselineAnswer(), sources: [faqSource()] },
-    optimized: faqResult(),
-    comparison: { llmCallsSaved: 2, llmTokenReductionPct: 100, latencyReductionPct: 85 },
-  }),
+  faq: () =>
+    withSavings({
+      status: 'SUCCESS',
+      baseline: { ...baselineAnswer(), sources: [faqSource()] },
+      optimized: faqResult(),
+      comparison: { llmCallsSaved: 2, llmTokenReductionPct: 100, latencyReductionPct: 85 },
+    }),
   llm: llmOutcome,
   partial: () => ({
     status: 'PARTIAL',
@@ -133,12 +200,41 @@ const outcomes: Record<Kind, () => Outcome> = {
   unmeasured: () => {
     const outcome = llmOutcome()
     const missing = { inputTokens: null, outputTokens: null }
-    return {
+    const answer = { ...answerCost(), ...missing, totalTokens: null, costUsd: null }
+    return withSavings({
       ...outcome,
-      baseline: { ...outcome.baseline, ...missing },
-      optimized: { ...outcome.optimized, ...missing },
+      baseline: { ...outcome.baseline, ...missing, cost: costOf(answer) },
+      optimized: {
+        ...outcome.optimized,
+        ...missing,
+        cost: costOf(answer, decisionCost(580), embeddingCost()),
+      },
       comparison: { ...outcome.comparison, llmTokenReductionPct: null },
-    }
+    })
+  },
+  nocost: () => {
+    // 비용을 주기 전 서버의 응답에는 비용 키 자체가 없다.
+    const outcome = outcomes.faq()
+    delete outcome.baseline.cost
+    delete outcome.optimized.cost
+    delete outcome.comparison.costSavedUsd
+    delete outcome.comparison.costReductionPct
+    return outcome
+  },
+  costup: llmOutcome,
+  unpriced: () => {
+    const outcome = outcomes.faq()
+    const { optimized } = outcome
+    // 판정 사용량을 받지 못하면 토큰과 비용을 모두 알 수 없다.
+    const decision = { ...decisionCost(620), totalTokens: null, costUsd: null }
+    return withSavings({
+      ...outcome,
+      optimized: {
+        ...optimized,
+        faq: { ...optimized.faq!, decisionTokens: null },
+        cost: costOf(decision, embeddingCost()),
+      },
+    })
   },
 }
 

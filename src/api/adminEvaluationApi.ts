@@ -1,6 +1,7 @@
 import type {
   AdminEvaluationProvider,
   EvaluationDetail,
+  EvaluationModelCost,
   EvaluationPage,
   EvaluationResult,
 } from '@/types/adminEvaluation'
@@ -12,9 +13,20 @@ const path = '/admin/evaluations'
 // 서버가 두 경로를 모두 실행한 뒤 한 번에 응답하므로 일반 요청보다 길게 기다린다.
 export const EVALUATION_COMPARE_TIMEOUT_MS = 150_000
 
-// sources가 null로 와도 화면이 깨지지 않게 배열로 맞춘다.
-function withSources(result: EvaluationResult): EvaluationResult {
-  return { ...result, sources: Array.isArray(result.sources) ? result.sources : [] }
+// sources나 cost.models가 null로 와도 화면이 깨지지 않게 배열로 맞춘다.
+function withArrays(result: EvaluationResult): EvaluationResult {
+  const { cost, sources } = result
+  return {
+    ...result,
+    sources: Array.isArray(sources) ? sources : [],
+    // cost가 없거나 null인 응답은 그대로 둔다.
+    ...(cost && { cost: { ...cost, models: modelRows(cost.models) } }),
+  }
+}
+
+// 모델 행에 null처럼 객체가 아닌 원소가 섞여 와도 화면이 깨지지 않게 뺀다.
+function modelRows(models: EvaluationModelCost[]): EvaluationModelCost[] {
+  return Array.isArray(models) ? models.filter((row) => row && typeof row === 'object') : []
 }
 
 function unwrapDetail(data: ApiResponse<EvaluationDetail>): EvaluationDetail {
@@ -29,7 +41,7 @@ function unwrapDetail(data: ApiResponse<EvaluationDetail>): EvaluationDetail {
     throw new Error('비교 결과를 확인할 수 없습니다.')
   }
   const { baseline, optimized } = data.data
-  return { ...data.data, baseline: withSources(baseline), optimized: withSources(optimized) }
+  return { ...data.data, baseline: withArrays(baseline), optimized: withArrays(optimized) }
 }
 
 export const adminEvaluationApi: AdminEvaluationProvider = {
