@@ -95,8 +95,8 @@ function retryLoad() {
       <p class="member-page__sr-only" role="status">
         {{ loading ? '회원정보를 불러오는 중입니다.' : '' }}
       </p>
-      <div class="member-page__body" :aria-busy="loading">
-        <div v-if="loading" class="member-page__loading">
+      <div class="member-page__body">
+        <div v-if="loading" class="member-page__loading" aria-busy="true">
           <div class="member-page__section">
             <BaseSkeleton width="8rem" height="1.5rem" />
             <div class="member-page__fields">
@@ -345,6 +345,7 @@ function retryLoad() {
 }
 
 .member-page__withdrawal {
+  --button-border: var(--danger);
   --button-text: var(--danger);
 }
 

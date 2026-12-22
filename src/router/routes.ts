@@ -58,3 +58,10 @@ if (import.meta.env.DEV) {
     component: () => import('@/pages/preview/UiPreviewPage.vue'),
   })
 }
+
+// No meta on purpose: the guard leaves unknown paths alone instead of sending them to login.
+routes.push({
+  path: '/:pathMatch(.*)*',
+  name: 'not-found',
+  component: () => import('@/pages/error/NotFoundPage.vue'),
+})
