@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
 import {
   details,
   errorResponses,
@@ -726,5 +726,381 @@ test.describe('관리자 화면', () => {
     await page.keyboard.press('ArrowRight')
     await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
     await expectNoHorizontalScroll(page)
+  })
+})
+
+const narrow = { width: 320, height: 812 }
+const longEmail = `${'a'.repeat(64)}@example.test`
+const rejected = (errorCode: string, detail: object) => ({
+  status: 400,
+  json: { success: false, errorCode, ...detail },
+})
+const wrongPassword = (message: string) => rejected('PASSWORD_MISMATCH', { message })
+const invalidNickname = (nickname: string) => rejected('VALIDATION_ERROR', { errors: { nickname } })
+const serverError = { status: 500, json: errorResponses[500] }
+
+async function mockMember(page: Page) {
+  await page.route('**/api/v1/auth/refresh', (route) =>
+    route.fulfill({
+      json: success({ accessToken: 'test-access', tokenType: 'Bearer', expiresIn: 1800 }),
+    }),
+  )
+  await page.route('**/api/v1/members/me', (route) => {
+    const request = route.request()
+    if (request.method() === 'DELETE') return route.fulfill({ status: 204 })
+    const changes = request.method() === 'PATCH' ? request.postDataJSON() : {}
+    const member = { memberId: 1, email: longEmail, nickname: longNickname, memberRole: 'USER' }
+    return route.fulfill({ json: success({ ...member, ...changes }) })
+  })
+}
+
+// 지정한 메서드의 요청만 가로챈다. GET의 첫 번째는 세션 복원이고 두 번째부터가 화면의 조회다.
+function onMember(
+  page: Page,
+  method: 'GET' | 'PATCH' | 'DELETE',
+  respond: (route: Route, attempt: number) => Promise<void>,
+) {
+  let attempts = 0
+  return page.route('**/api/v1/members/me', (route) =>
+    route.request().method() === method ? respond(route, ++attempts) : route.fallback(),
+  )
+}
+
+function gate() {
+  let open!: () => void
+  const opened = new Promise<void>((resolve) => (open = resolve))
+  return { open, opened }
+}
+
+const memberFields = (page: Page) => ({
+  heading: page.getByRole('heading', { level: 1, name: '회원정보 관리' }),
+  email: page.getByLabel('이메일', { exact: true }),
+  nickname: page.getByLabel('닉네임', { exact: true }),
+  save: page.getByRole('button', { name: '닉네임 저장' }),
+  opener: page.getByRole('button', { name: '회원 탈퇴', exact: true }),
+  retry: page.getByRole('button', { name: '다시 시도', exact: true }),
+  dialog: page.getByRole('dialog', { name: '회원 탈퇴 확인' }),
+  password: page.getByRole('dialog').getByLabel('비밀번호', { exact: true }),
+  confirm: page.getByRole('dialog').getByRole('button', { name: '탈퇴 확인' }),
+})
+
+// 계산된 글자색, 테두리색과 요소 뒤에 처음 칠해진 배경색을 읽는다.
+const computedColors = (target: Locator) =>
+  target.evaluate((element) => {
+    const rgb = (value: string) => value.match(/[\d.]+/g)!.map(Number)
+    let painted = element
+    while (painted.parentElement && rgb(getComputedStyle(painted).backgroundColor)[3] === 0)
+      painted = painted.parentElement
+    const style = getComputedStyle(element)
+    return {
+      text: rgb(style.color),
+      border: rgb(style.borderTopColor),
+      background: rgb(getComputedStyle(painted).backgroundColor),
+    }
+  })
+
+test.describe('회원정보 화면', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockMember(page)
+  })
+
+  for (const viewport of [desktop, mobile, narrow]) {
+    const size = `${viewport.width}x${viewport.height}`
+
+    test(`${size}에서 긴 값, 로딩, 오류, 탈퇴 창과 완료 안내에 가로 스크롤이 없다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport)
+      const loading = gate()
+      await onMember(page, 'GET', async (route, attempt) => {
+        if (attempt !== 2) return route.fallback()
+        await loading.opened
+        await route.fulfill(serverError)
+      })
+      await onMember(page, 'PATCH', (route, attempt) =>
+        route.fulfill(attempt === 1 ? invalidNickname(longUrl) : serverError),
+      )
+      await onMember(page, 'DELETE', (route, attempt) => {
+        if (attempt === 1) return route.fulfill(wrongPassword(longUrl))
+        return attempt === 2 ? route.abort('failed') : route.fallback()
+      })
+      const { email, nickname, save, opener, retry, dialog, password, confirm } = memberFields(page)
+
+      await page.goto('/member')
+      await expect(page.locator('.member-page__loading')).toBeVisible()
+      await expectNoHorizontalScroll(page)
+      loading.open()
+      await expect(retry).toBeVisible()
+      await expectNoHorizontalScroll(page)
+
+      await retry.click()
+      await expect(email).toHaveValue(longEmail)
+      await expect(nickname).toHaveValue(longNickname)
+      await expectNoHorizontalScroll(page)
+      await save.click()
+      await expect(page.getByText(longUrl)).toBeVisible()
+      await expectNoHorizontalScroll(page)
+      await save.click()
+      await expect(page.getByRole('alert')).toContainText('닉네임을 저장하지 못했습니다.')
+      await expectNoHorizontalScroll(page)
+
+      await opener.click()
+      await expect(dialog).toBeVisible()
+      await expectNoHorizontalScroll(page)
+      await expectNoHorizontalScroll(page, 'dialog[open]')
+      for (const message of [longUrl, '탈퇴 결과를 확인하지 못했습니다.']) {
+        await password.fill('password123')
+        await confirm.click()
+        await expect(dialog.getByRole('alert')).toContainText(message)
+        await expectNoHorizontalScroll(page)
+        await expectNoHorizontalScroll(page, 'dialog[open]')
+      }
+
+      await password.fill('password123')
+      await confirm.click()
+      await expect(page).toHaveURL(/\/login$/)
+      await expect(
+        page.getByRole('status').filter({ hasText: '회원 탈퇴가 완료되었습니다.' }),
+      ).toBeVisible()
+      await expectNoHorizontalScroll(page)
+    })
+  }
+
+  for (const viewport of [desktop, mobile]) {
+    const size = `${viewport.width}x${viewport.height}`
+
+    test(`${size}에서 회원정보 화면의 탭 순서는 보이는 순서와 같다`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      const { heading, email, nickname, save, opener } = memberFields(page)
+      const back = page.getByRole('link', { name: '상담으로 돌아가기' })
+      await page.goto('/member')
+      await expect(nickname).toBeVisible()
+      await expect(heading).toBeFocused()
+      await page.keyboard.press('Shift+Tab')
+      await expect(back).toBeFocused()
+
+      const tops = [(await back.boundingBox())!.y]
+      for (const target of [email, nickname, save, opener]) {
+        await page.keyboard.press('Tab')
+        await expect(target).toBeFocused()
+        tops.push((await target.boundingBox())!.y)
+      }
+      expect(tops).toEqual([...tops].sort((a, b) => a - b))
+    })
+  }
+
+  test('닉네임 저장 중과 저장 뒤에도 초점이 남고 서버 검증 실패는 입력란으로 옮긴다', async ({
+    page,
+  }) => {
+    const saving = gate()
+    await onMember(page, 'PATCH', async (route, attempt) => {
+      if (attempt === 1) await saving.opened
+      if (attempt <= 2) return route.fallback()
+      await route.fulfill(attempt === 3 ? invalidNickname('이미 사용 중입니다.') : serverError)
+    })
+    const { nickname, save } = memberFields(page)
+    const saved = page.getByRole('status').filter({ hasText: '닉네임을 변경했습니다.' })
+    await page.goto('/member')
+
+    await nickname.fill('바다바람')
+    await save.press('Enter')
+    await expect(save).toHaveAttribute('aria-busy', 'true')
+    await expect(save).toBeFocused()
+    saving.open()
+    await expect(saved).toBeVisible()
+    await expect(save).not.toHaveAttribute('aria-busy')
+    await expect(save).toBeFocused()
+
+    await nickname.fill('새벽바람')
+    await nickname.press('Enter')
+    await expect(saved).toBeVisible()
+    await expect(nickname).toBeFocused()
+
+    await save.press('Enter')
+    await expect(nickname).toBeFocused()
+    await expect(nickname).toHaveAttribute('aria-invalid', 'true')
+    await expect(nickname).toHaveAttribute(
+      'aria-describedby',
+      'member-nickname-hint member-nickname-error',
+    )
+    await expect(nickname).toHaveAccessibleDescription(/이미 사용 중입니다/)
+
+    await save.press('Enter')
+    await expect(page.getByRole('alert')).toContainText('닉네임을 저장하지 못했습니다.')
+    await expect(save).toBeFocused()
+    await expect(nickname).not.toHaveAttribute('aria-invalid')
+  })
+
+  test('탈퇴 창은 초점을 안에 두고 비밀번호 오류는 입력란으로, 닫으면 연 버튼으로 옮긴다', async ({
+    page,
+  }) => {
+    const withdrawing = gate()
+    await onMember(page, 'DELETE', async (route, attempt) => {
+      if (attempt > 1) return route.fulfill(serverError)
+      await withdrawing.opened
+      await route.fulfill(wrongPassword('비밀번호가 일치하지 않습니다'))
+    })
+    const { opener, dialog, password, confirm } = memberFields(page)
+    await page.goto('/member')
+
+    for (const close of ['Escape', '취소', '닫기']) {
+      await opener.press('Enter')
+      await expect(dialog.locator(':focus')).toHaveCount(1)
+      if (close === 'Escape') await page.keyboard.press('Escape')
+      else await dialog.getByRole('button', { name: close }).click()
+      await expect(dialog).toBeHidden()
+      await expect(opener).toBeFocused()
+    }
+
+    await opener.press('Enter')
+    await confirm.press('Enter')
+    await expect(password).toBeFocused()
+    await expect(password).toHaveAttribute('aria-invalid', 'true')
+    await expect(password).toHaveAttribute('aria-describedby', 'member-withdrawal-password-error')
+
+    await password.fill('password123')
+    await confirm.press('Enter')
+    await expect(confirm).toHaveAttribute('aria-busy', 'true')
+    await expect(confirm).toBeFocused()
+    withdrawing.open()
+    await expect(password).toBeFocused()
+    await expect(password).toHaveAttribute('aria-invalid', 'true')
+    await expect(confirm).not.toHaveAttribute('aria-busy')
+
+    await password.fill('password123')
+    await confirm.press('Enter')
+    await expect(dialog.getByRole('alert')).toContainText('회원 탈퇴를 완료하지 못했습니다.')
+    await expect(confirm).toBeFocused()
+  })
+
+  test('회원정보 다시 시도 뒤에는 초점을 화면 제목에 둔다', async ({ page }) => {
+    const reloading = gate()
+    await onMember(page, 'GET', async (route, attempt) => {
+      if (attempt === 2) return route.fulfill(serverError)
+      if (attempt === 3) await reloading.opened
+      await route.fallback()
+    })
+    const { heading, nickname, retry } = memberFields(page)
+    await page.goto('/member')
+
+    await retry.press('Enter')
+    await expect(heading).toBeFocused()
+    reloading.open()
+    await expect(nickname).toBeVisible()
+    await expect(heading).toBeFocused()
+  })
+
+  test('불러오는 동안만 aria-busy를 알리고 알림 영역은 그 바깥에 둔다', async ({ page }) => {
+    const loading = gate()
+    await onMember(page, 'GET', async (route, attempt) => {
+      if (attempt !== 2) return route.fallback()
+      await loading.opened
+      await route.fulfill(serverError)
+    })
+    await onMember(page, 'PATCH', (route, attempt) =>
+      route.fulfill(attempt === 1 ? invalidNickname('이미 사용 중입니다.') : serverError),
+    )
+    const { save, retry } = memberFields(page)
+    const busy = page.locator('main [aria-busy="true"]')
+    const liveInBusy = page.locator('[aria-busy] :is([role="status"], [role="alert"])')
+    const alert = page.getByRole('alert')
+    await page.goto('/member')
+
+    await expect(busy).toHaveCount(1)
+    await expect(
+      page.getByRole('status').filter({ hasText: '회원정보를 불러오는 중입니다.' }),
+    ).toHaveCount(1)
+    await expect(liveInBusy).toHaveCount(0)
+    loading.open()
+    await expect(alert).toContainText('회원정보를 불러오지 못했습니다.')
+    await expect(busy).toHaveCount(0)
+    await expect(liveInBusy).toHaveCount(0)
+
+    await retry.click()
+    await save.click()
+    await expect(alert).toContainText('이미 사용 중입니다.')
+    await expect(liveInBusy).toHaveCount(0)
+    await save.click()
+    await expect(alert).toContainText('닉네임을 저장하지 못했습니다.')
+    await expect(liveInBusy).toHaveCount(0)
+  })
+
+  test('글자는 4.5:1, 입력란과 탈퇴 버튼의 경계는 3:1 이상으로 구분된다', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await onMember(page, 'GET', (route, attempt) =>
+      attempt === 2 ? route.fulfill(serverError) : route.fallback(),
+    )
+    await onMember(page, 'PATCH', (route, attempt) => {
+      if (attempt === 1) return route.fallback()
+      return route.fulfill(attempt === 2 ? invalidNickname('이미 사용 중입니다.') : serverError)
+    })
+    await onMember(page, 'DELETE', (route) =>
+      route.fulfill(wrongPassword('비밀번호가 일치하지 않습니다')),
+    )
+    const { email, save, opener, retry, dialog, password, confirm } = memberFields(page)
+
+    async function expectReadable(...targets: Locator[]) {
+      for (const target of targets) {
+        const { text, background } = await computedColors(target)
+        expect.soft(contrast(text, background), String(target)).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+    // 바깥쪽 경계는 칠해진 픽셀로, 입력란 안쪽 경계는 계산된 색으로 잰다.
+    async function expectOutlined(selector: string) {
+      const pixels = await paintedPixels(page, selector, 3)
+      for (const ratio of edgeContrasts(pixels, Math.floor(pixels[0]!.length / 2)))
+        expect.soft(ratio, `${selector} 바깥쪽`).toBeGreaterThanOrEqual(3)
+      const { border, background } = await computedColors(page.locator(selector))
+      if (selector.includes('input'))
+        expect.soft(contrast(border, background), `${selector} 안쪽`).toBeGreaterThanOrEqual(3)
+    }
+
+    await page.goto('/member')
+    await expectReadable(page.getByRole('alert'), retry)
+    await retry.click()
+    await expect(email).toBeVisible()
+    await expectOutlined('input[type="email"]')
+    await expectOutlined('input#member-nickname')
+    await expectOutlined('.member-page__withdrawal')
+    await expectReadable(
+      page.getByRole('link', { name: '상담으로 돌아가기' }),
+      email,
+      page.getByText('앞뒤 공백을 제외하고'),
+      page.getByText('탈퇴하면 계정과 상담 내역이'),
+      opener,
+    )
+    await save.click()
+    await expectReadable(page.getByText('닉네임을 변경했습니다.'))
+    await save.click()
+    await expectReadable(page.getByText('이미 사용 중입니다.'))
+    await save.click()
+    await expectReadable(page.getByText('닉네임을 저장하지 못했습니다.'))
+
+    await opener.click()
+    await expect(dialog).toBeVisible()
+    await expectOutlined('input#member-withdrawal-password')
+    await password.fill('password123')
+    await confirm.click()
+    await expectReadable(
+      dialog.getByText('비밀번호를 입력하면'),
+      dialog.getByRole('alert'),
+      confirm,
+    )
+  })
+
+  test('좁은 화면의 버튼, 입력란, 링크는 높이가 44px 이상이다', async ({ page }) => {
+    await page.setViewportSize(mobile)
+    const { nickname, opener, dialog } = memberFields(page)
+    const heights = () =>
+      page
+        .locator('.member-page :is(a, button, input):visible')
+        .evaluateAll((targets) => targets.map((target) => target.getBoundingClientRect().height))
+    await page.goto('/member')
+    await expect(nickname).toBeVisible()
+    expect(Math.min(...(await heights()))).toBeGreaterThanOrEqual(44)
+
+    await opener.click()
+    await expect(dialog).toBeVisible()
+    expect(Math.min(...(await heights()))).toBeGreaterThanOrEqual(44)
   })
 })
