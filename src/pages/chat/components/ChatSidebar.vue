@@ -172,12 +172,7 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
 
         <div v-if="chat.listError" class="chat-sidebar__feedback" role="alert">
           <p>{{ chat.listError }}</p>
-          <BaseButton
-            variant="secondary"
-            @click="chat.hasLoadedRooms ? chat.loadMore() : chat.loadRooms()"
-          >
-            다시 시도
-          </BaseButton>
+          <BaseButton variant="secondary" @click="chat.retryList()"> 다시 시도 </BaseButton>
         </div>
         <p
           v-else-if="chat.hasLoadedRooms && groups.length === 0"

@@ -19,9 +19,18 @@ const stream = useChatStream(
     emit('created', id)
   },
 )
-const { history, messages, sending, notice, noticeIsError, needsRecovery, preservedQuestion } =
-  stream
+const {
+  history,
+  messages,
+  sending,
+  notice,
+  noticeIsError,
+  guidance,
+  needsRecovery,
+  preservedQuestion,
+} = stream
 const { isLoading, isLoadingMore, hasLoaded, hasMore, error, errorStatus } = history
+const sourceLabels: Record<string, string> = { FAQ: '상담 문답', RULING: '질의회시' }
 const showMessages = computed(() => hasLoaded.value || !props.roomId || messages.value.length > 0)
 const viewport = useTemplateRef<globalThis.HTMLElement>('viewport')
 const draft = ref(readDraft(props.roomId ?? 0))
@@ -228,12 +237,20 @@ function toggleSources(id: number) {
                     <li v-for="(source, sourceIndex) in message.sources" :key="sourceIndex">
                       <strong>{{ source.title || '출처 제목 없음' }}</strong><span
                         v-if="source.type"
-                        >{{ source.type }}</span
+                        >{{ sourceLabels[source.type] ?? source.type }}</span
                       ><span v-if="source.docNo">문서번호 {{ source.docNo }}</span
                       ><span v-if="source.answeredAt">답변일 {{ source.answeredAt }}</span>
                     </li>
                   </ul>
                 </template>
+                <p
+                  v-else-if="
+                    message.messageRole === 'ASSISTANT' && message.messageId > 0 && message.content
+                  "
+                  class="message__no-sources"
+                >
+                  참고한 근거 자료가 없는 답변입니다.
+                </p>
               </div>
               <time :datetime="message.createdAt">{{ formatDate(message.createdAt) }}</time>
             </div>
@@ -272,8 +289,12 @@ function toggleSources(id: number) {
       <p :id="`${fieldId}-notice`" class="conversation__notice">
         {{ sending ? '답변을 받는 중입니다.' : 'Enter로 전송 · Shift+Enter로 줄바꿈' }}
       </p>
-      <div v-if="notice || preservedQuestion" class="conversation__recovery">
-        <p v-if="notice" :role="noticeIsError ? 'alert' : 'status'">{{ notice }}</p>
+      <div v-if="notice || guidance.length || preservedQuestion" class="conversation__recovery">
+        <div v-if="guidance.length" role="alert">
+          <p v-if="notice">{{ notice }}</p>
+          <p v-for="line in guidance" :key="line">{{ line }}</p>
+        </div>
+        <p v-else-if="notice" :role="noticeIsError ? 'alert' : 'status'">{{ notice }}</p>
         <BaseButton
           v-if="needsRecovery"
           variant="secondary"
@@ -408,6 +429,13 @@ function toggleSources(id: number) {
   display: block;
 }
 .message__sources span {
+  color: var(--text-secondary);
+  font-size: var(--type-caption);
+}
+.message__no-sources {
+  margin: 12px 0 0;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--border);
   color: var(--text-secondary);
   font-size: var(--type-caption);
 }

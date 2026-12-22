@@ -87,6 +87,38 @@ describe('채팅방 스토어', () => {
     expect(store.hasMore).toBe(false)
   })
 
+  it('불러온 목록의 갱신이 실패하면 다음 페이지가 없어도 재시도로 다시 읽는다', async () => {
+    list.mockResolvedValueOnce(page(0, [room(1)], 1))
+    await store.loadRooms()
+    list.mockRejectedValueOnce(new Error('offline'))
+    await store.loadRooms()
+    expect(store.listError).toBeTruthy()
+
+    list.mockResolvedValueOnce(page(0, [room(2), room(1)], 2))
+    await store.retryList()
+    expect(list).toHaveBeenCalledTimes(3)
+    expect(store.listError).toBeNull()
+    expect(store.rooms.map(({ roomId }) => roomId)).toEqual([2, 1])
+  })
+
+  it('더 보기가 실패하면 재시도로 같은 페이지를 요청하고, 다음 페이지가 없으면 첫 페이지를 읽는다', async () => {
+    list.mockResolvedValueOnce(page(0, [room(3), room(2)], 21))
+    await store.loadRooms()
+    list.mockRejectedValueOnce(new Error('offline'))
+    await store.loadMore()
+
+    list.mockResolvedValueOnce(page(1, [room(1)], 21))
+    await store.retryList()
+    expect(list.mock.calls.map(([pageNumber]) => pageNumber)).toEqual([0, 1, 1])
+    expect(store.rooms.map(({ roomId }) => roomId)).toEqual([3, 2, 1])
+    expect(store.listError).toBeNull()
+    expect(store.hasMore).toBe(false)
+
+    list.mockResolvedValueOnce(page(0, [room(3)], 1))
+    await store.retryList()
+    expect(list.mock.calls.map(([pageNumber]) => pageNumber)).toEqual([0, 1, 1, 0])
+  })
+
   it('삭제가 진행 중인 페이지의 오프셋을 바꾸면 목록을 처음부터 다시 읽는다', async () => {
     const rows = Array.from({ length: 22 }, (_, index) => room(22 - index))
     list.mockResolvedValueOnce(page(0, rows.slice(0, 20), rows.length))
@@ -275,5 +307,108 @@ describe('채팅방 스토어', () => {
     oldCreate.resolve(room(100))
     await oldRequest
     expect(store.rooms).toEqual([room(2)])
+  })
+
+  describe('자동 생성 제목', () => {
+    const titled = { ...room(1), title: '퇴직금 지급 문의' }
+
+    beforeEach(async () => {
+      vi.useFakeTimers()
+      list.mockResolvedValueOnce(page(0, [room(1)], 1))
+      await store.loadRooms()
+    })
+
+    afterEach(() => vi.useRealTimers())
+
+    it('제목이 그대로면 다시 조회하고 바뀐 제목을 상세와 목록에 반영한 뒤 멈춘다', async () => {
+      get.mockResolvedValueOnce(room(1)).mockResolvedValue(titled)
+      const refreshing = store.refreshRoomTitle(1, '새 상담')
+      await vi.advanceTimersByTimeAsync(1500)
+      await refreshing
+      expect(store.roomDetails[1]).toEqual(titled)
+      expect(store.rooms).toEqual([titled])
+
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(get).toHaveBeenCalledTimes(2)
+      expect(list).toHaveBeenCalledTimes(1)
+    })
+
+    it('정해진 횟수까지 제목이 그대로면 오류 표시 없이 멈춘다', async () => {
+      get.mockResolvedValue(room(1))
+      const refreshing = store.refreshRoomTitle(1, '새 상담')
+      await vi.advanceTimersByTimeAsync(10_000)
+      await refreshing
+      expect(get).toHaveBeenCalledTimes(4)
+      expect(store.listError).toBeNull()
+    })
+
+    it('조회가 실패하면 예외를 전달하지 않고 멈춘다', async () => {
+      get.mockRejectedValue(new Error('offline'))
+      await expect(store.refreshRoomTitle(1, '새 상담')).resolves.toBeUndefined()
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(get).toHaveBeenCalledTimes(1)
+      expect(store.rooms).toEqual([room(1)])
+    })
+
+    it.each(['계정 변경', 'store 정리'])('대기 중 %s 시 더 조회하지 않는다', async (kind) => {
+      get.mockResolvedValue(room(1))
+      const refreshing = store.refreshRoomTitle(1, '새 상담')
+      await vi.advanceTimersByTimeAsync(0)
+      if (kind === '계정 변경')
+        auth.member = {
+          memberId: 2,
+          email: 'two@example.com',
+          nickname: '회원2',
+          memberRole: 'USER',
+        }
+      else disposePinia(pinia)
+      await refreshing
+      expect(vi.getTimerCount()).toBe(0)
+      expect(get).toHaveBeenCalledTimes(1)
+    })
+
+    it('대기 중 사용자가 제목을 직접 바꾸면 덮어쓰지 않는다', async () => {
+      get.mockResolvedValueOnce(room(1)).mockResolvedValue(titled)
+      const refreshing = store.refreshRoomTitle(1, '새 상담')
+      await vi.advanceTimersByTimeAsync(0)
+      const renamed = { ...room(1), title: '직접 정한 제목' }
+      update.mockResolvedValueOnce(renamed)
+      await store.renameRoom(1, renamed.title)
+
+      await vi.advanceTimersByTimeAsync(10_000)
+      await refreshing
+      expect(get).toHaveBeenCalledTimes(1)
+      expect(store.roomDetails[1]).toEqual(renamed)
+      expect(store.rooms).toEqual([renamed])
+    })
+
+    it('대기 중 삭제한 방을 다시 조회하거나 되살리지 않는다', async () => {
+      get.mockResolvedValueOnce(room(1)).mockResolvedValue(titled)
+      const refreshing = store.refreshRoomTitle(1, '새 상담')
+      await vi.advanceTimersByTimeAsync(0)
+      remove.mockResolvedValueOnce(undefined)
+      await store.deleteRoom(1)
+
+      await vi.advanceTimersByTimeAsync(10_000)
+      await refreshing
+      expect(get).toHaveBeenCalledTimes(1)
+      expect(store.roomDetails[1]).toBeUndefined()
+      expect(store.rooms).toEqual([])
+    })
+
+    it('제목 생성 전에 보낸 목록 응답이 늦게 와도 새 제목을 되돌리지 않는다', async () => {
+      const stale = deferred<ChatRoomPage>()
+      list.mockReturnValueOnce(stale.promise)
+      const listing = store.loadRooms()
+      get.mockResolvedValue(titled)
+      const refreshing = store.refreshRoomTitle(1, '새 상담')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.rooms).toEqual([titled])
+
+      stale.resolve(page(0, [room(1)], 1))
+      await Promise.all([listing, refreshing])
+      expect(store.rooms).toEqual([titled])
+      expect(list).toHaveBeenCalledTimes(2)
+    })
   })
 })

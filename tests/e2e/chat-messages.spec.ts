@@ -127,6 +127,37 @@ test('한국어 상담과 출처를 읽고 출처를 닫으면 초점이 돌아�
   await page.screenshot({ path: '../wireframes/t07-chat-mobile.png' })
 })
 
+test('출처 종류를 한글로 보여주고 출처 없는 답변에는 근거가 없다고 안내한다', async ({ page }) => {
+  await mockChat(page)
+  const sources = [
+    { type: 'FAQ', id: 1, title: '퇴직금 지급 기한', docNo: null, answeredAt: null },
+    { type: 'RULING', id: 2, title: '퇴직금 지급 기일 합의', docNo: null, answeredAt: null },
+  ]
+  await page.route('**/api/v1/chat-rooms/1/messages?**', (route) =>
+    route.fulfill({
+      json: success({
+        content: [
+          { ...message(4, '일반적인 안내입니다.', true), sources: [] },
+          message(3, question),
+          { ...message(2, answer, true), sources },
+          message(1, question),
+        ],
+        hasNext: false,
+        nextCursor: null,
+      }),
+    }),
+  )
+  await page.goto('/chat/1')
+  const answers = page.getByRole('article', { name: '질풍노도 답변' })
+  const notice = '참고한 근거 자료가 없는 답변입니다.'
+  await expect(answers).toHaveCount(2)
+  await expect(answers.last()).toContainText(notice)
+  await expect(page.getByText(notice)).toHaveCount(1)
+  await answers.first().getByRole('button', { name: '참고 출처 2건' }).click()
+  await expect(answers.first().getByText('상담 문답', { exact: true })).toBeVisible()
+  await expect(answers.first().getByText('질의회시', { exact: true })).toBeVisible()
+})
+
 test('최신 대화에서 시작하고 이전 페이지 추가 후 읽던 메시지 위치를 보존한다', async ({ page }) => {
   const queries = await mockChat(page, { long: true })
   await page.goto('/chat/1')

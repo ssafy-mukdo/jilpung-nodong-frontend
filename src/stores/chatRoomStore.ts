@@ -8,6 +8,8 @@ import { useAuthStore } from './authStore'
 
 const pageSize = 20
 const listFailure = '채팅방 목록을 불러오지 못했습니다. 다시 시도해 주세요.'
+const titleAttempts = 4
+const titleInterval = 1500
 
 function timestampKey(value: string) {
   // Instant responses are UTC and may carry more precision than JavaScript Date.
@@ -48,6 +50,21 @@ async function inSession<T>(signal: AbortSignal, request: () => Promise<T>): Pro
   }
 }
 
+function wait(delayMs: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted()
+    const abort = () => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort)
+      resolve()
+    }, delayMs)
+    signal.addEventListener('abort', abort, { once: true })
+  })
+}
+
 export const useChatRoomStore = defineStore('chatRoom', () => {
   const auth = useAuthStore()
   const rooms = ref<ChatRoom[]>([])
@@ -65,6 +82,7 @@ export const useChatRoomStore = defineStore('chatRoom', () => {
   let roomListVersion = 0
   let loadedListVersion = 0
   let listRequest: Promise<void> | undefined
+  let failedAppend = false
   let createRequest: Promise<ChatRoom> | undefined
   const roomVersions = new Map<number, number>()
   const detailRequests = new Map<number, Promise<ChatRoom>>()
@@ -91,6 +109,7 @@ export const useChatRoomStore = defineStore('chatRoom', () => {
       roomListVersion = 0
       loadedListVersion = 0
       listRequest = undefined
+      failedAppend = false
       createRequest = undefined
       roomVersions.clear()
       detailRequests.clear()
@@ -144,7 +163,9 @@ export const useChatRoomStore = defineStore('chatRoom', () => {
     listError.value = null
     listRequest = fetchPages(append, signal)
       .catch((error: unknown) => {
-        if (!signal.aborted && !isCancel(error)) listError.value = listFailure
+        if (signal.aborted || isCancel(error)) return
+        failedAppend = append
+        listError.value = listFailure
       })
       .finally(() => {
         if (signal.aborted) return
@@ -161,6 +182,11 @@ export const useChatRoomStore = defineStore('chatRoom', () => {
 
   function loadMore() {
     return loadList(true)
+  }
+
+  // Without a next page an append does nothing, so refresh the first page instead.
+  function retryList() {
+    return loadList(failedAppend && hasMore.value)
   }
 
   async function getRoom(roomId: number): Promise<ChatRoom> {
@@ -190,6 +216,37 @@ export const useChatRoomStore = defineStore('chatRoom', () => {
       })
     detailRequests.set(roomId, pending)
     return pending
+  }
+
+  // Only the title changes, so the list order and page offsets stay valid.
+  function applyTitle(roomId: number) {
+    const title = roomDetails.value[roomId]?.title
+    if (title === undefined) return
+    rooms.value = rooms.value.map((room) => (room.roomId === roomId ? { ...room, title } : room))
+  }
+
+  // The server titles a room from its first question in the background, possibly
+  // after the answer has finished, and keeps the default title if that fails.
+  async function refreshRoomTitle(roomId: number, previousTitle: string): Promise<void> {
+    if (!auth.member) return
+    const signal = session.signal
+    const version = roomVersions.get(roomId)
+    try {
+      for (let attempt = 1; attempt <= titleAttempts; attempt += 1) {
+        if (attempt > 1) await wait(titleInterval, signal)
+        // A rename or deletion made while waiting wins over the generated title.
+        if (version !== roomVersions.get(roomId)) return
+        const room = await getRoom(roomId)
+        if (room.title === previousTitle) continue
+        applyTitle(roomId)
+        // A list request already in flight can still bring the previous title back.
+        await listRequest
+        if (!signal.aborted) applyTitle(roomId)
+        return
+      }
+    } catch {
+      // The generated title is optional: keep the current one without an error.
+    }
   }
 
   function invalidateOffsets(roomId: number) {
@@ -271,7 +328,9 @@ export const useChatRoomStore = defineStore('chatRoom', () => {
     pendingRoomIds,
     loadRooms,
     loadMore,
+    retryList,
     getRoom,
+    refreshRoomTitle,
     createRoom,
     renameRoom,
     deleteRoom,

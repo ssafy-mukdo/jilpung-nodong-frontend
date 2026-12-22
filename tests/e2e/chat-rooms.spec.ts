@@ -145,3 +145,22 @@ test('목록 조회 실패에서 재시도 후 상담을 계속할 수 있다', 
   await page.getByRole('link', { name: '급여 문의' }).click()
   await expect(page).toHaveURL(/\/chat\/1$/)
 })
+
+test('목록을 불러온 뒤 갱신에 실패해도 다시 시도로 목록을 다시 받는다', async ({ page }) => {
+  const { requests, failedMethods } = await mockRooms(page, [room(1, '급여 문의')])
+  const listRequests = () =>
+    requests.filter((request) => request.startsWith('GET /api/v1/chat-rooms?')).length
+  await page.goto('/chat')
+  await expect(page.getByRole('link', { name: '급여 문의' })).toBeVisible()
+  await page.getByRole('link', { name: '회원정보 관리' }).click()
+  await expect(page.getByRole('heading', { name: '회원정보 관리', level: 1 })).toBeVisible()
+  failedMethods.add('GET')
+  await page.getByRole('link', { name: '상담으로 돌아가기' }).click()
+  const retry = page.getByRole('button', { name: '다시 시도' })
+  await expect(retry).toBeVisible()
+  const failed = listRequests()
+  await retry.click()
+  await expect.poll(listRequests).toBe(failed + 1)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '급여 문의' })).toBeVisible()
+})
