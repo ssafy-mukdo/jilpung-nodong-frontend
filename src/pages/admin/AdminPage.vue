@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ArrowLeft, BarChart3, ChevronDown, ChevronUp, Info, RefreshCw } from '@lucide/vue'
-import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import BrandSignature from '@/components/common/BrandSignature.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
+import { useKeepFocus } from '@/composables/useKeepFocus'
 import type { AdminMetricsProvider } from '@/types/adminMetrics'
 import { useAdminMetrics } from './composables/useAdminMetrics'
 
@@ -101,35 +102,26 @@ function toggle(id: string | number) {
   expanded.value = next
 }
 const requestsSection = useTemplateRef<globalThis.HTMLElement>('requestsSection')
-// 누른 버튼이 사라져 초점이 body로 빠지면 남은 버튼, 새로 붙은 첫 행, 표 순서로 옮긴다.
-function keepFocus(firstNewRow: number) {
-  if (globalThis.document.activeElement !== globalThis.document.body) return
-  const section = requestsSection.value
-  const target =
-    section?.querySelector<globalThis.HTMLElement>(
-      '.admin-feedback button, .admin-requests__footer button',
-    ) ??
-    section?.querySelectorAll<globalThis.HTMLElement>('.admin-expand')[firstNewRow] ??
-    section?.querySelector<globalThis.HTMLElement>('.admin-table-scroll')
-  target?.focus()
-}
-async function loadMoreRows() {
-  const count = requests.value.length
-  const loading = loadMore()
-  // 다시 시도 버튼은 누르자마자 사라지므로 불러오는 동안에도 한 번 확인한다.
-  await nextTick()
-  keepFocus(count)
-  await loading
-  await nextTick()
-  keepFocus(count)
+const keepFocus = useKeepFocus()
+// 누른 버튼이 사라지면 남은 버튼, 새로 붙은 첫 행, 표 순서로 옮긴다.
+function loadMoreRows() {
+  const firstNewRow = requests.value.length
+  void keepFocus(() => {
+    const section = requestsSection.value
+    return (
+      section?.querySelector<globalThis.HTMLElement>(
+        '.admin-feedback button, .admin-requests__footer button',
+      ) ??
+      section?.querySelectorAll<globalThis.HTMLElement>('.admin-expand')[firstNewRow] ??
+      section?.querySelector<globalThis.HTMLElement>('.admin-table-scroll')
+    )
+  }, loadMore)
 }
 const summaryHeading = useTemplateRef<globalThis.HTMLElement>('summaryHeading')
 const requestsHeading = useTemplateRef<globalThis.HTMLElement>('requestsHeading')
 // 처음부터 다시 불러오면 다시 시도 버튼이 사라지므로 초점을 그 영역의 제목으로 옮긴다.
-async function retry(title: globalThis.HTMLElement | null) {
-  void refresh()
-  await nextTick()
-  if (globalThis.document.activeElement === globalThis.document.body) title?.focus()
+function retry(title: globalThis.HTMLElement | null) {
+  void keepFocus(() => title, refresh)
 }
 </script>
 

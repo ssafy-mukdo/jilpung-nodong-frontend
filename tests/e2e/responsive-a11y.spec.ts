@@ -174,6 +174,21 @@ for (const viewport of [desktop, mobile]) {
     await expectNoHorizontalScroll(page, '.chat-sidebar__history')
   })
 
+  test(`${size}에서 방이 없는 상담 화면과 목록에 가로 스크롤이 없다`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await mockChat(page)
+    await page.goto('/chat')
+
+    await expect(page.getByRole('heading', { level: 1, name: '새 상담' })).toBeVisible()
+    await expectNoHorizontalScroll(page)
+    await expectNoHorizontalScroll(page, '.conversation__history')
+
+    if (viewport === mobile) await page.getByRole('button', { name: '상담 목록' }).click()
+    await expect(page.getByRole('link', { name: longTitle })).toBeVisible()
+    await expectNoHorizontalScroll(page)
+    await expectNoHorizontalScroll(page, '.chat-sidebar__history')
+  })
+
   test(`${size}에서 모달을 닫으면 연 버튼으로 초점이 돌아온다`, async ({ page }) => {
     await page.setViewportSize(viewport)
     await mockChat(page)
@@ -334,7 +349,9 @@ const bigSummary = Object.fromEntries(Object.keys(summary).map((key) => [key, 98
 const sevenDigitSummary = Object.fromEntries(Object.keys(summary).map((key) => [key, 1234567]))
 const page1 = { content: [llmRow], hasNext: true, nextCursor: 'second' }
 const lastPage = (content: object[]) => ({ content, hasNext: false, nextCursor: null })
-const busyAncestors = 'xpath=ancestor-or-self::*[@aria-busy]'
+// 로딩 중에는 busy인 조상을 찾는다. 끝난 뒤에는 값이 false로 남으므로 속성이 있는 조상을 찾는다.
+const busyAncestors = 'xpath=ancestor-or-self::*[@aria-busy="true"]'
+const busyContainers = 'xpath=ancestor-or-self::*[@aria-busy]'
 
 // 숫자가 두 줄로 나뉘거나 칸 밖으로 잘린 요약 값을 돌려준다.
 const brokenFigures = (page: Page) =>
@@ -464,7 +481,8 @@ test.describe('관리자 화면', () => {
         // A date input takes several tab stops, one per field.
         if (name !== order.at(-1)) order.push(name)
       }
-      expect(order).toEqual([
+      // 사이에 다른 요소가 더해져도 되도록 핵심 요소의 상대 순서만 본다.
+      const key = [
         '새로고침',
         '시작일',
         '종료일',
@@ -473,7 +491,8 @@ test.describe('관리자 화면', () => {
         '요청 내역 표, 가로로 스크롤할 수 있습니다',
         ...[llmRow, faqRow, runningRow].map((row) => `요청 ${row.requestId} 상세 보기`),
         '더 보기',
-      ])
+      ]
+      expect(order.filter((name) => key.includes(name))).toEqual(key)
     })
 
     test(`${size}에서 7자리 요약 숫자는 단위와 함께 한 줄에 보인다`, async ({ page }) => {
@@ -631,12 +650,12 @@ test.describe('관리자 화면', () => {
     await page.goto('/admin')
     const empty = page.getByRole('status').filter({ hasText: '해당하는 요청이 없습니다' })
     await expect(empty).toBeVisible()
-    await expect(empty.locator(busyAncestors)).toHaveCount(0)
+    await expect(empty.locator(busyContainers)).toHaveCount(0)
 
     await page.getByRole('combobox', { name: '상태', exact: true }).selectOption('FAILED')
     const alert = page.getByRole('alert').filter({ hasText: '요청 목록' })
     await expect(alert).toBeVisible()
-    await expect(alert.locator(busyAncestors)).toHaveCount(0)
+    await expect(alert.locator(busyContainers)).toHaveCount(0)
   })
 
   test('행 펼치기 버튼은 펼친 상세 행만 aria-controls로 가리킨다', async ({ page }) => {
@@ -710,6 +729,53 @@ test.describe('관리자 화면', () => {
     respond()
     await expect(details(page)).toHaveCount(2)
     await expect(details(page).nth(1)).toBeFocused()
+  })
+
+  test('더 보기 응답 전에 초점을 버리면 응답 뒤에 초점과 스크롤을 옮기지 않는다', async ({
+    page,
+  }) => {
+    const loading = gate()
+    await page.setViewportSize({ width: desktop.width, height: 500 })
+    await mockSession(page)
+    await page.route('**/api/v1/admin/metrics/requests?*', async (route) => {
+      if (!new URL(route.request().url()).searchParams.has('cursor'))
+        return route.fulfill({ json: success(page1) })
+      await loading.opened
+      await route.fulfill({ json: success(lastPage([faqRow])) })
+    })
+    await page.goto('/admin')
+    await page.getByRole('button', { name: '더 보기', exact: true }).press('Enter')
+    // 버튼이 화면 아래에 있어야 맨 위에 남는지 확인하는 의미가 있다.
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+    await page.evaluate(() => {
+      ;(document.activeElement as HTMLElement).blur()
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    })
+    loading.open()
+
+    await expect(details(page)).toHaveCount(2)
+    await expect(page.getByText('마지막 요청입니다.')).toBeVisible()
+    await expect(page.locator('body')).toBeFocused()
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+  })
+
+  test('초점이 없는 채로 누른 다시 시도는 초점을 제목으로 옮기지 않는다', async ({ page }) => {
+    let attempts = 0
+    await mockSession(page)
+    await page.route('**/api/v1/admin/metrics/summary?*', (route) =>
+      ++attempts === 1
+        ? route.fulfill({ status: 500, json: errorResponses[500] })
+        : route.fulfill({ json: success(summary) }),
+    )
+    await page.goto('/admin')
+    const retry = page.getByRole('button', { name: '요약 다시 시도', exact: true })
+    await expect(retry).toBeVisible()
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+    // dispatchEvent는 click()과 달리 버튼에 초점을 주지 않는다.
+    await retry.dispatchEvent('click')
+
+    await expect(page.locator('.admin-counts')).toBeVisible()
+    await expect(page.locator('body')).toBeFocused()
   })
 
   test('좁은 화면의 요청 표는 자체 영역 안에서 키보드로 가로 스크롤한다', async ({ page }) => {
@@ -1002,7 +1068,8 @@ test.describe('회원정보 화면', () => {
     )
     const { save, retry } = memberFields(page)
     const busy = page.locator('main [aria-busy="true"]')
-    const liveInBusy = page.locator('[aria-busy] :is([role="status"], [role="alert"])')
+    const liveInBusy = page.locator('[aria-busy="true"] :is([role="status"], [role="alert"])')
+    const liveInContainer = page.locator('[aria-busy] :is([role="status"], [role="alert"])')
     const alert = page.getByRole('alert')
     await page.goto('/member')
 
@@ -1014,15 +1081,15 @@ test.describe('회원정보 화면', () => {
     loading.open()
     await expect(alert).toContainText('회원정보를 불러오지 못했습니다.')
     await expect(busy).toHaveCount(0)
-    await expect(liveInBusy).toHaveCount(0)
+    await expect(liveInContainer).toHaveCount(0)
 
     await retry.click()
     await save.click()
     await expect(alert).toContainText('이미 사용 중입니다.')
-    await expect(liveInBusy).toHaveCount(0)
+    await expect(liveInContainer).toHaveCount(0)
     await save.click()
     await expect(alert).toContainText('닉네임을 저장하지 못했습니다.')
-    await expect(liveInBusy).toHaveCount(0)
+    await expect(liveInContainer).toHaveCount(0)
   })
 
   test('글자는 4.5:1, 입력란과 탈퇴 버튼의 경계는 3:1 이상으로 구분된다', async ({ page }) => {
@@ -1102,5 +1169,260 @@ test.describe('회원정보 화면', () => {
     await opener.click()
     await expect(dialog).toBeVisible()
     expect(Math.min(...(await heights()))).toBeGreaterThanOrEqual(44)
+  })
+})
+
+test.describe('상담 화면의 안내와 초점', () => {
+  const failed = { status: 500, json: errorResponses[500] }
+  const messagesUrl = (roomId: number) => new RegExp(`/api/v1/chat-rooms/${roomId}/messages`)
+  const roomsUrl = /\/api\/v1\/chat-rooms\?/
+  const history = (page: Page) => page.getByRole('region', { name: '대화 내역' })
+  const input = (page: Page) => page.getByRole('textbox', { name: '상담할 내용' })
+  const answerText = '근로계약서를 먼저 확인해 주세요.'
+  const question = '연차는 언제 생기나요?'
+
+  // 두 쪽짜리 상담 목록. 두 번째 쪽의 방은 가장 최근 것이라 목록 맨 위에 붙는다.
+  // secondPage가 true를 돌려주면 응답을 직접 처리한 것으로 본다.
+  async function mockRoomPages(page: Page, secondPage: (route: Route) => Promise<boolean>) {
+    const first = [room(1, longTitle), room(2, '연차 사용 문의')]
+    const second = [{ ...room(3, '해고 예고 문의'), updatedAt: '2026-12-21T04:00:00Z' }]
+    await page.route(roomsUrl, async (route) => {
+      const index = Number(new URL(route.request().url()).searchParams.get('page'))
+      if (index && (await secondPage(route))) return
+      await route.fulfill({
+        json: success({
+          content: index ? second : first,
+          page: index,
+          size: 20,
+          totalElements: 3,
+          totalPages: 2,
+        }),
+      })
+    })
+  }
+
+  test('전송 직후의 답변 대기 안내는 aria-busy 바깥의 status에서 한 번만 알린다', async ({
+    page,
+  }) => {
+    const answer = gate()
+    await mockChat(page, { answer: answer.opened })
+    await page.goto('/chat/2')
+    await expect(history(page)).toHaveAttribute('aria-busy', 'false')
+    // 문구가 생기기 전부터 있던 status인지 확인하려고 표시해 둔다.
+    await page
+      .locator('.conversation > [role="status"]')
+      .evaluateAll((regions) => regions.forEach((region) => (region.id = 'announcer')))
+    await input(page).fill(question)
+    await input(page).press('Enter')
+
+    const waiting = page.getByRole('status').filter({ hasText: '답변을 준비하고 있습니다.' })
+    await expect(waiting).toHaveCount(1)
+    await expect(waiting.locator(busyAncestors)).toHaveCount(0)
+    await expect(waiting).toHaveAttribute('id', 'announcer')
+
+    answer.open()
+    await expect(page.getByText(answerText)).toBeVisible()
+    await expect(page.locator('#announcer')).toHaveText('')
+  })
+
+  test('대화 내역을 불러오는 동안의 안내는 aria-busy 바깥의 status에 있다', async ({ page }) => {
+    const loading = gate()
+    await mockChat(page)
+    await page.route(messagesUrl(2), async (route) => {
+      await loading.opened
+      await route.fallback()
+    })
+    await page.goto('/chat/2')
+    await expect(history(page)).toHaveAttribute('aria-busy', 'true')
+
+    const status = page.getByRole('status').filter({ hasText: '대화 내역을 불러오는 중입니다.' })
+    await expect(status).toHaveCount(1)
+    await expect(status.locator(busyAncestors)).toHaveCount(0)
+    loading.open()
+    await expect(history(page)).toHaveAttribute('aria-busy', 'false')
+    await expect(status).toHaveCount(0)
+  })
+
+  test('키보드로 전송 버튼을 누르면 입력란에 초점을 둔다', async ({ page }) => {
+    const answer = gate()
+    await mockChat(page, { answer: answer.opened })
+    await page.goto('/chat/2')
+    await input(page).fill(question)
+    await page.getByRole('button', { name: '질문 전송' }).press('Enter')
+
+    await expect(input(page)).toBeFocused()
+    answer.open()
+    await expect(page.getByText(answerText)).toBeVisible()
+    await expect(input(page)).toBeFocused()
+  })
+
+  test('마우스나 터치로 전송하면 소프트 키보드가 다시 뜨지 않게 입력란에 초점을 주지 않는다', async ({
+    page,
+  }) => {
+    await page.setViewportSize(mobile)
+    await mockChat(page)
+    await page.goto('/chat/2')
+    await input(page).fill(question)
+    await page.getByRole('button', { name: '질문 전송' }).click()
+
+    await expect(page.getByText(answerText)).toBeVisible()
+    await expect(input(page)).not.toBeFocused()
+  })
+
+  test('마지막 이전 메시지를 불러오면 대화 내역에 초점을 둔다', async ({ page }) => {
+    await mockChat(page)
+    await page.route(messagesUrl(1), (route) => {
+      const older = new URL(route.request().url()).searchParams.has('cursor')
+      return route.fulfill({
+        json: success(
+          older
+            ? lastPage([message(1)])
+            : { content: [message(3)], hasNext: true, nextCursor: 'older' },
+        ),
+      })
+    })
+    await page.goto('/chat/1')
+    await page.getByRole('button', { name: '이전 메시지 불러오기' }).press('Enter')
+
+    await expect(page.getByRole('article')).toHaveCount(2)
+    await expect(history(page)).toBeFocused()
+  })
+
+  test('대화 내역 다시 시도를 누르면 대화 내역에 초점을 둔다', async ({ page }) => {
+    let attempts = 0
+    await mockChat(page)
+    await page.route(messagesUrl(1), (route) =>
+      ++attempts === 1 ? route.fulfill(failed) : route.fallback(),
+    )
+    await page.goto('/chat/1')
+    await page.getByRole('button', { name: '다시 시도', exact: true }).press('Enter')
+
+    await expect(page.getByRole('article')).toHaveCount(2)
+    await expect(history(page)).toBeFocused()
+  })
+
+  test('상담방 다시 시도를 누르면 대화 영역 제목에 초점을 둔다', async ({ page }) => {
+    let attempts = 0
+    await mockChat(page)
+    await page.route(/\/api\/v1\/chat-rooms\/2$/, (route) =>
+      ++attempts === 1 ? route.fulfill(failed) : route.fallback(),
+    )
+    await page.goto('/chat/2')
+    await page.getByRole('button', { name: '다시 시도', exact: true }).press('Enter')
+
+    await expect(page.getByRole('heading', { level: 1, name: '연차 사용 문의' })).toBeFocused()
+  })
+
+  test('상담 목록 다시 시도를 누르면 목록 제목에 초점을 둔다', async ({ page }) => {
+    let attempts = 0
+    await mockChat(page)
+    await page.route(roomsUrl, (route) =>
+      ++attempts === 1 ? route.fulfill(failed) : route.fallback(),
+    )
+    await page.goto('/chat')
+    await page.getByRole('button', { name: '다시 시도', exact: true }).press('Enter')
+
+    await expect(page.getByRole('link', { name: '연차 사용 문의' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '내 상담' })).toBeFocused()
+  })
+
+  test('목록 더 보기가 실패하면 다시 시도로, 마지막 쪽에서는 새로 붙은 첫 상담으로 초점을 옮긴다', async ({
+    page,
+  }) => {
+    await mockChat(page)
+    let attempts = 0
+    await mockRoomPages(page, async (route) => {
+      if (++attempts > 1) return false
+      await route.abort('failed')
+      return true
+    })
+    await page.goto('/chat')
+    const retry = page.getByRole('button', { name: '다시 시도', exact: true })
+
+    await page.getByRole('button', { name: '더 보기', exact: true }).press('Enter')
+    await expect(retry).toBeFocused()
+    await retry.press('Enter')
+    await expect(page.getByRole('link', { name: '해고 예고 문의' })).toBeFocused()
+  })
+
+  test('목록 더 보기 응답 전에 초점을 버리면 응답 뒤에 초점을 옮기지 않는다', async ({ page }) => {
+    const more = gate()
+    await mockChat(page)
+    await mockRoomPages(page, async () => {
+      await more.opened
+      return false
+    })
+    await page.goto('/chat')
+    await page.getByRole('button', { name: '더 보기', exact: true }).press('Enter')
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+    more.open()
+
+    await expect(page.getByRole('link', { name: '해고 예고 문의' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '더 보기', exact: true })).toHaveCount(0)
+    await expect(page.locator('body')).toBeFocused()
+  })
+
+  test('대화 복구 버튼을 키보드로 누르면 입력란에 초점을 둔다', async ({ page }) => {
+    let reads = 0
+    await mockChat(page)
+    // 전송이 끊기고 이어지는 내역 확인도 실패해야 복구 버튼이 남는다.
+    await page.route(messagesUrl(2), (route) => {
+      if (route.request().method() === 'POST') return route.abort('failed')
+      return ++reads === 2 ? route.fulfill(failed) : route.fallback()
+    })
+    await page.goto('/chat/2')
+    await input(page).fill(question)
+    await input(page).press('Enter')
+
+    await page.getByRole('button', { name: '대화 내역 다시 확인' }).press('Enter')
+    await expect(input(page)).toBeFocused()
+    await page.getByRole('button', { name: '이전 질문 복원' }).press('Enter')
+    await expect(input(page)).toHaveValue(question)
+    await expect(input(page)).toBeFocused()
+  })
+
+  test('좁은 화면의 새 상담에서 첫 질문을 보내 방이 생겨도 입력란의 초점을 유지한다', async ({
+    page,
+  }) => {
+    await page.setViewportSize(mobile)
+    await mockChat(page)
+    await page.route(/\/api\/v1\/chat-rooms(\/100)?$/, (route) =>
+      route.fulfill({
+        status: route.request().method() === 'POST' ? 201 : 200,
+        json: success(room(100, '새 상담')),
+      }),
+    )
+    await page.goto('/chat')
+    await input(page).fill(question)
+    await input(page).press('Enter')
+
+    await expect(page).toHaveURL(/\/chat\/100$/)
+    await expect(page.getByText(answerText)).toBeVisible()
+    await expect(input(page)).toBeFocused()
+  })
+
+  test('좁은 화면에서 방이 생기기 전에 목록을 열었으면 생긴 뒤 화면 제목에 초점을 둔다', async ({
+    page,
+  }) => {
+    const created = gate()
+    await page.setViewportSize(mobile)
+    await mockChat(page)
+    await page.route(/\/api\/v1\/chat-rooms(\/100)?$/, async (route) => {
+      const creating = route.request().method() === 'POST'
+      if (creating) await created.opened
+      await route.fulfill({ status: creating ? 201 : 200, json: success(room(100, '새 상담')) })
+    })
+    await page.goto('/chat')
+    await input(page).fill(question)
+    await input(page).press('Enter')
+
+    const list = page.getByRole('complementary', { name: '내 상담' })
+    await page.getByRole('button', { name: '상담 목록' }).click()
+    await expect(list.getByRole('heading', { name: '내 상담' })).toBeFocused()
+    created.open()
+
+    await expect(page).toHaveURL(/\/chat\/100$/)
+    await expect(list).toBeHidden()
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused()
   })
 })
