@@ -331,9 +331,76 @@ const longRow = {
   },
 }
 const bigSummary = Object.fromEntries(Object.keys(summary).map((key) => [key, 987654321]))
+const sevenDigitSummary = Object.fromEntries(Object.keys(summary).map((key) => [key, 1234567]))
 const page1 = { content: [llmRow], hasNext: true, nextCursor: 'second' }
 const lastPage = (content: object[]) => ({ content, hasNext: false, nextCursor: null })
 const busyAncestors = 'xpath=ancestor-or-self::*[@aria-busy]'
+
+// 숫자가 두 줄로 나뉘거나 칸 밖으로 잘린 요약 값을 돌려준다.
+const brokenFigures = (page: Page) =>
+  page
+    .locator('.admin-summary :is(dd, b)')
+    .evaluateAll((values) =>
+      values
+        .filter(
+          (value) =>
+            value.getBoundingClientRect().height >
+              parseFloat(getComputedStyle(value).lineHeight) + 1 ||
+            value.scrollWidth > value.clientWidth,
+        )
+        .map((value) => value.textContent!.trim()),
+    )
+
+// 화면에 실제로 칠해진 색을 읽는다. 선을 어떤 속성으로 그렸는지는 따지지 않는다.
+async function paintedPixels(page: Page, selector: string, margin: number) {
+  const target = page.locator(selector)
+  await target.scrollIntoViewIfNeeded()
+  const box = (await target.boundingBox())!
+  const png = await page.screenshot({
+    clip: {
+      x: Math.round(box.x),
+      y: Math.round(box.y) - margin,
+      width: Math.round(box.width),
+      height: Math.round(box.height) + margin * 2,
+    },
+    scale: 'css',
+  })
+  return page.evaluate(async (source) => {
+    const image = new Image()
+    image.src = `data:image/png;base64,${source}`
+    await image.decode()
+    const context = new OffscreenCanvas(image.width, image.height).getContext('2d')!
+    context.drawImage(image, 0, 0)
+    const { data } = context.getImageData(0, 0, image.width, image.height)
+    return Array.from({ length: image.height }, (_, y) =>
+      Array.from({ length: image.width }, (_, x) => {
+        const start = (y * image.width + x) * 4
+        return [data[start]!, data[start + 1]!, data[start + 2]!]
+      }),
+    )
+  }, png.toString('base64'))
+}
+
+function contrast(first: number[], second: number[]) {
+  const [high, low] = [first, second]
+    .map((color) => {
+      const [r, g, b] = color.map((value) => {
+        const s = value / 255
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+    })
+    .sort((a, b) => b - a)
+  return (high! + 0.05) / (low! + 0.05)
+}
+
+// 위쪽 여백 색을 페이지 배경으로 보고, 도형의 위아래 끝 색이 배경과 이루는 대비를 잰다.
+function edgeContrasts(pixels: number[][][], x: number) {
+  const column = pixels.map((row) => row[x]!)
+  const page = column[0]!
+  const painted = column.filter((color) => contrast(color, page) > 1.05)
+  return [contrast(painted[0]!, page), contrast(painted.at(-1)!, page)]
+}
 
 test.describe('관리자 화면', () => {
   test.beforeEach(async ({ page }) => {
@@ -407,6 +474,122 @@ test.describe('관리자 화면', () => {
         ...[llmRow, faqRow, runningRow].map((row) => `요청 ${row.requestId} 상세 보기`),
         '더 보기',
       ])
+    })
+
+    test(`${size}에서 7자리 요약 숫자는 단위와 함께 한 줄에 보인다`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await mockSession(page)
+      await mockMetrics(page, (kind) => ({
+        data: kind === 'summary' ? sevenDigitSummary : lastPage([llmRow]),
+      }))
+      await page.goto('/admin')
+      await expect(page.locator('.admin-counts dd').first()).toHaveText('1,234,567건')
+      await page.evaluate(() => document.fonts.ready)
+      expect(await brokenFigures(page)).toEqual([])
+      await expectNoHorizontalScroll(page, '.admin-counts')
+      await expectNoHorizontalScroll(page)
+    })
+  }
+
+  test('두 뷰포트 사이와 더 좁은 폭에서도 큰 요약 숫자가 나뉘거나 잘리지 않는다', async ({
+    page,
+  }) => {
+    await mockSession(page)
+    await mockMetrics(page, (kind) => ({
+      data: kind === 'summary' ? bigSummary : lastPage([llmRow]),
+    }))
+    await page.goto('/admin')
+    await expect(page.locator('.admin-counts dd').first()).toHaveText('987,654,321건')
+    await page.evaluate(() => document.fonts.ready)
+
+    for (const width of [320, 768, 1024, 1101, 1360]) {
+      await page.setViewportSize({ width, height: 860 })
+      expect(await brokenFigures(page), `${width}px`).toEqual([])
+      await expectNoHorizontalScroll(page, '.admin-counts')
+      await expectNoHorizontalScroll(page)
+    }
+  })
+
+  test('요약 다시 시도 뒤에는 초점을 기간 요약 제목으로 옮긴다', async ({ page }) => {
+    let respond!: () => void
+    const held = new Promise<void>((resolve) => (respond = resolve))
+    let attempts = 0
+    await mockSession(page)
+    await page.route('**/api/v1/admin/metrics/summary?*', async (route) => {
+      if (++attempts === 1) return route.fulfill({ status: 500, json: errorResponses[500] })
+      await held
+      await route.fulfill({ json: success(summary) })
+    })
+    await page.goto('/admin')
+    const heading = page.getByRole('heading', { name: '기간 요약', exact: true })
+
+    await page.getByRole('button', { name: '요약 다시 시도', exact: true }).press('Enter')
+    await expect(heading).toBeFocused()
+    respond()
+    await expect(page.locator('.admin-counts')).toBeVisible()
+    await expect(heading).toBeFocused()
+  })
+
+  test('첫 조회의 목록 다시 시도 뒤에는 초점을 요청 내역 제목으로 옮긴다', async ({ page }) => {
+    let respond!: () => void
+    const held = new Promise<void>((resolve) => (respond = resolve))
+    let attempts = 0
+    await mockSession(page)
+    await page.route('**/api/v1/admin/metrics/requests?*', async (route) => {
+      if (++attempts === 1) return route.fulfill({ status: 500, json: errorResponses[500] })
+      await held
+      await route.fulfill({ json: success(lastPage([llmRow])) })
+    })
+    await page.goto('/admin')
+    const heading = page.getByRole('heading', { name: '요청 내역', exact: true })
+
+    await page.getByRole('button', { name: '목록 다시 시도', exact: true }).press('Enter')
+    await expect(heading).toBeFocused()
+    respond()
+    await expect(details(page)).toHaveCount(1)
+    await expect(heading).toBeFocused()
+  })
+
+  test('응답 비율 막대와 범례는 배경, 인접 구간과 3:1 이상으로 구분된다', async ({ page }) => {
+    await mockSession(page)
+    await page.goto('/admin')
+    await expect(page.getByRole('img', { name: /^FAQ 응답 비중 33.3%/ })).toBeVisible()
+
+    const bar = await paintedPixels(page, '.admin-response__bar', 4)
+    const width = bar[0]!.length
+    const [faqX, llmX] = [Math.round(width / 6), Math.round((width * 2) / 3)]
+    const middle = bar[Math.floor(bar.length / 2)]!
+    const [faq, llm] = [middle[faqX]!, middle[llmX]!]
+    const boundary = Math.max(
+      ...middle
+        .slice(faqX, llmX)
+        .map((color) => Math.min(contrast(color, faq), contrast(color, llm))),
+    )
+    expect(boundary).toBeGreaterThanOrEqual(3)
+    for (const ratio of [...edgeContrasts(bar, faqX), ...edgeContrasts(bar, llmX)])
+      expect(ratio).toBeGreaterThanOrEqual(3)
+
+    const swatch = await paintedPixels(page, 'i.admin-response__faq', 3)
+    for (const ratio of edgeContrasts(swatch, Math.floor(swatch[0]!.length / 2)))
+      expect(ratio).toBeGreaterThanOrEqual(3)
+  })
+
+  for (const [name, faqResponses, llmResponses] of [
+    ['0%', 0, 2],
+    ['100%', 2, 0],
+  ] as const) {
+    test(`FAQ 비중이 ${name}이면 막대에 구간 구분선이 남지 않는다`, async ({ page }) => {
+      await mockSession(page)
+      await mockMetrics(page, (kind) => ({
+        data: kind === 'summary' ? { ...summary, faqResponses, llmResponses } : lastPage([llmRow]),
+      }))
+      await page.goto('/admin')
+      await expect(page.getByRole('img', { name: /^FAQ 응답 비중/ })).toBeVisible()
+
+      const bar = await paintedPixels(page, '.admin-response__bar', 4)
+      const middle = bar[Math.floor(bar.length / 2)]!
+      // 구분선 폭이 2px이므로 반올림 오차용 1px만 빼고 본다.
+      expect(new Set(middle.slice(1, -1).map(String)).size).toBe(1)
     })
   }
 

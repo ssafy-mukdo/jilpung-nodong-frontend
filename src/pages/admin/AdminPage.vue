@@ -123,6 +123,14 @@ async function loadMoreRows() {
   await nextTick()
   keepFocus(count)
 }
+const summaryHeading = useTemplateRef<globalThis.HTMLElement>('summaryHeading')
+const requestsHeading = useTemplateRef<globalThis.HTMLElement>('requestsHeading')
+// 처음부터 다시 불러오면 다시 시도 버튼이 사라지므로 초점을 그 영역의 제목으로 옮긴다.
+async function retry(title: globalThis.HTMLElement | null) {
+  void refresh()
+  await nextTick()
+  if (globalThis.document.activeElement === globalThis.document.body) title?.focus()
+}
 </script>
 
 <template>
@@ -203,7 +211,7 @@ async function loadMoreRows() {
       </p>
       <section class="admin-summary" aria-labelledby="summary-heading" :aria-busy="loadingSummary">
         <div class="admin-section-heading">
-          <h2 id="summary-heading">기간 요약</h2>
+          <h2 id="summary-heading" ref="summaryHeading" tabindex="-1">기간 요약</h2>
           <span>선택한 기간의 전체 요청 기준</span>
         </div>
         <div v-if="loadingSummary" class="admin-summary__loading">
@@ -211,7 +219,7 @@ async function loadMoreRows() {
         </div>
         <div v-else-if="summaryError" class="admin-feedback" role="alert">
           <p>{{ summaryError }}</p>
-          <BaseButton variant="secondary" @click="refresh">요약 다시 시도</BaseButton>
+          <BaseButton variant="secondary" @click="retry(summaryHeading)">요약 다시 시도</BaseButton>
         </div>
         <template v-else-if="summary">
           <dl class="admin-counts">
@@ -266,7 +274,7 @@ async function loadMoreRows() {
 
       <section ref="requestsSection" class="admin-requests" aria-labelledby="requests-heading">
         <div class="admin-section-heading">
-          <h2 id="requests-heading">요청 내역</h2>
+          <h2 id="requests-heading" ref="requestsHeading" tabindex="-1">요청 내역</h2>
           <span>최신 요청부터 표시 · 시각 KST</span>
         </div>
         <div class="admin-filters">
@@ -439,7 +447,9 @@ async function loadMoreRows() {
         <template v-if="!loadingRequests">
           <div v-if="requestsError" class="admin-feedback" role="alert">
             <p>{{ requestsError }}</p>
-            <BaseButton variant="secondary" @click="requests.length ? loadMoreRows() : refresh()"
+            <BaseButton
+              variant="secondary"
+              @click="requests.length ? loadMoreRows() : retry(requestsHeading)"
               >목록 다시 시도</BaseButton
             >
           </div>
@@ -638,13 +648,15 @@ select {
   min-inline-size: 0;
 }
 .admin-counts {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  // 숫자는 나누지 않는다. 자리가 모자라면 그 칸이 넓어지거나 다음 줄로 내려간다.
+  display: flex;
+  flex-wrap: wrap;
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   overflow: hidden;
   background: var(--surface);
   > div {
+    flex: 1 1 0;
     padding: 20px 22px;
   }
   dt {
@@ -656,6 +668,7 @@ select {
     font-size: clamp(1.5rem, 2vw, 2rem);
     font-weight: 700;
     line-height: 1.4;
+    white-space: nowrap;
   }
   small {
     margin-inline-start: 6px;
@@ -698,13 +711,20 @@ select {
   > span {
     display: block;
     block-size: 100%;
+    border-start-start-radius: 4px;
+    border-end-start-radius: 4px;
     background: var(--brand-teal);
+    // teal 채움만으로는 배경, LLM 구간과 3:1이 안 돼 진한 테두리와 밝은 구분선을 더한다.
+    box-shadow:
+      inset 0 0 0 1px var(--selected-text),
+      2px 0 0 var(--surface);
     transition: inline-size var(--motion-normal) var(--motion-ease);
   }
 }
 .admin-response__legend {
+  flex-wrap: wrap;
   justify-content: start;
-  gap: 28px;
+  gap: 8px 28px;
   > span {
     display: inline-flex;
     align-items: center;
@@ -712,6 +732,7 @@ select {
   }
   b {
     font-weight: 650;
+    white-space: nowrap;
   }
   i {
     inline-size: 9px;
@@ -721,6 +742,7 @@ select {
 }
 .admin-response__faq {
   background: var(--brand-teal);
+  box-shadow: inset 0 0 0 1px var(--selected-text);
 }
 .admin-response__llm {
   background: var(--brand-blue);
@@ -756,6 +778,7 @@ select {
     margin-block-start: 8px;
     font-size: 1.125rem;
     font-weight: 650;
+    white-space: nowrap;
   }
 }
 .admin-filters {
@@ -1043,9 +1066,8 @@ select {
     }
   }
   .admin-counts {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
     > .admin-counts__total {
-      grid-column: 1 / -1;
+      flex-basis: 100%;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -1054,6 +1076,7 @@ select {
       }
     }
     > div {
+      flex-basis: 40%;
       padding: 16px 10px;
     }
     dd {
