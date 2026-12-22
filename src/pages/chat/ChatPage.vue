@@ -31,10 +31,13 @@ const room = computed(() =>
 )
 const showList = ref(false)
 const newConversation = ref(!isRoomRoute.value)
+const listShown = computed(() => showList.value || (!isRoomRoute.value && !newConversation.value))
 async function startConversation() {
   newConversation.value = true
   showList.value = false
   await router.push({ name: 'chat' })
+  // Already on /chat the route does not change, so the route watcher cannot move focus.
+  void focusNarrowHeading()
 }
 async function onRoomCreated(id: number) {
   await router.replace({ name: 'chat-room', params: { roomId: id } })
@@ -133,8 +136,8 @@ function roomAccessError(error: unknown) {
 async function focusNarrowHeading() {
   if (!globalThis.matchMedia?.('(max-width: 720px)').matches) return
   await nextTick()
-  if (isRoomRoute.value) roomHeading.value?.focus({ preventScroll: true })
-  else sidebar.value?.focusHeading()
+  if (listShown.value) sidebar.value?.focusHeading()
+  else roomHeading.value?.focus({ preventScroll: true })
 }
 
 function showSelectedRoom(selectedId?: number) {
@@ -147,7 +150,9 @@ async function showRoomList() {
   showList.value = true
   await nextTick()
   // The sidebar return button stays available even when a deep-linked room is not on this page.
-  sidebar.value?.focusReturn()
+  // A new conversation has no room to return to, so there the list heading takes focus.
+  if (isRoomRoute.value) sidebar.value?.focusReturn()
+  else sidebar.value?.focusHeading()
 }
 
 function openAction(nextAction: RoomAction) {
@@ -243,7 +248,7 @@ async function handleLogout() {
 </script>
 
 <template>
-  <div class="chat" :class="{ 'chat--list': showList || (!isRoomRoute && !newConversation) }">
+  <div class="chat" :class="{ 'chat--list': listShown }">
     <ChatSidebar
       ref="sidebar"
       class="chat__sidebar"

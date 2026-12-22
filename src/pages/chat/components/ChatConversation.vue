@@ -152,7 +152,7 @@ function toggleSources(id: number) {
       ref="viewport"
       class="conversation__history"
       aria-label="대화 내역"
-      :aria-busy="isLoading || isLoadingMore"
+      :aria-busy="isLoading || isLoadingMore || sending"
       tabindex="0"
       @scroll="trackScroll"
     >
@@ -447,7 +447,7 @@ function toggleSources(id: number) {
 .conversation__input {
   padding: 12px 20px;
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--outline);
   border-radius: var(--radius-panel);
 }
 .conversation__input:focus-within {
