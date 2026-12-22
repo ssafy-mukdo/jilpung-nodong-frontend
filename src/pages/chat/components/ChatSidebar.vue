@@ -205,6 +205,12 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
           <RouterLink class="chat-sidebar__settings" :to="{ name: 'member' }">
             회원정보 관리
           </RouterLink>
+          <RouterLink
+            v-if="auth.member?.memberRole === 'ADMIN'"
+            class="chat-sidebar__settings"
+            :to="{ name: 'admin' }"
+            >관리자 통계</RouterLink
+          >
         </div>
       </div>
       <BaseButton

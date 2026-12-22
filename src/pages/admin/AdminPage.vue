@@ -1,0 +1,1064 @@
+<script setup lang="ts">
+import { ArrowLeft, BarChart3, ChevronDown, ChevronUp, Info, RefreshCw } from '@lucide/vue'
+import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
+import BrandSignature from '@/components/common/BrandSignature.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
+import { useAdminMetrics } from './composables/useAdminMetrics'
+
+const route = useRoute()
+const preview = computed(() => route.name === 'admin-preview')
+const scenarioValue = route.query.scenario ?? route.query.mockError
+const scenario =
+  scenarioValue === 'error' ||
+  scenarioValue === 'empty' ||
+  scenarioValue === 'null' ||
+  scenarioValue === 'loading'
+    ? scenarioValue
+    : 'default'
+const {
+  summary,
+  requests,
+  from,
+  to,
+  status,
+  responseType,
+  loadingSummary,
+  loadingRequests,
+  loadingMore,
+  summaryError,
+  requestsError,
+  periodError,
+  hasMore,
+  faqRatio,
+  refresh,
+  loadMore,
+} = useAdminMetrics({ scenario })
+const expanded = ref<Set<string>>(new Set())
+const heading = useTemplateRef<globalThis.HTMLElement>('heading')
+onMounted(() => heading.value?.focus({ preventScroll: true }))
+watch([from, to, status, responseType], () => {
+  expanded.value = new Set()
+})
+const number = (value: number | null | undefined) =>
+  value == null ? '미측정' : new Intl.NumberFormat('ko-KR').format(value)
+const duration = (value: number | null | undefined) =>
+  value == null ? '미측정' : `${number(value)} ms`
+const ratio = computed(() =>
+  faqRatio.value == null ? '산출 불가' : `${(faqRatio.value * 100).toFixed(1)}%`,
+)
+const statusLabels: Record<string, string> = {
+  SUCCESS: '성공',
+  FAILED: '실패',
+  CANCELLED: '취소',
+  RUNNING: '진행 중',
+}
+const jevLabels: Record<string, string> = {
+  ACCEPTED: '채택',
+  REJECTED: '미채택',
+  UNDETERMINED: '판정 불가',
+  SKIPPED: '건너뜀',
+}
+const date = (value: string) =>
+  new Intl.DateTimeFormat('ko-KR', {
+    timeZone: 'Asia/Seoul',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date(value))
+const statusMetrics = computed(() =>
+  summary.value
+    ? [
+        { label: '총 요청', value: summary.value.totalRequests, key: 'total' },
+        { label: '성공', value: summary.value.successRequests, key: 'success' },
+        { label: '실패', value: summary.value.failedRequests, key: 'failed' },
+        { label: '취소', value: summary.value.cancelledRequests, key: 'cancelled' },
+        { label: '진행 중', value: summary.value.runningRequests, key: 'running' },
+      ]
+    : [],
+)
+const usageMetrics = computed(() =>
+  summary.value
+    ? [
+        { label: 'LLM 호출', value: summary.value.llmCallCount },
+        { label: '입력 토큰', value: summary.value.inputTokens },
+        { label: '출력 토큰', value: summary.value.outputTokens },
+        { label: '임베딩 토큰', value: summary.value.embeddingTokens },
+        { label: '토큰 미집계 요청', value: summary.value.tokenMissingRequests },
+      ]
+    : [],
+)
+function toggle(id: string | number) {
+  const key = String(id)
+  const next = new Set(expanded.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expanded.value = next
+}
+</script>
+
+<template>
+  <div class="admin-page">
+    <a class="admin-page__skip" href="#admin-main">통계 본문으로 이동</a>
+    <aside class="admin-sidebar" aria-label="관리자 메뉴">
+      <BrandSignature compact />
+      <nav aria-label="관리자 화면">
+        <RouterLink
+          :to="{ name: preview ? 'admin-preview' : 'admin' }"
+          aria-current="page"
+          class="admin-sidebar__selected"
+          ><BarChart3 :size="20" aria-hidden="true" />관리자 통계</RouterLink
+        >
+      </nav>
+      <RouterLink class="admin-sidebar__back" :to="{ name: preview ? 'ui-preview' : 'chat' }"
+        ><ArrowLeft :size="18" aria-hidden="true" />{{
+          preview ? 'UI 미리보기' : '상담으로 돌아가기'
+        }}</RouterLink
+      >
+      <p>질풍노도 운영 관리</p>
+    </aside>
+
+    <main id="admin-main" class="admin-main">
+      <header class="admin-header">
+        <div>
+          <h1 ref="heading" tabindex="-1">관리자 통계</h1>
+          <p>상담 요청의 처리 결과와 AI 사용량을 확인합니다.</p>
+        </div>
+        <BaseButton
+          variant="secondary"
+          :loading="loadingSummary || loadingRequests"
+          :disabled="!!periodError"
+          @click="refresh"
+          ><RefreshCw :size="17" aria-hidden="true" />새로고침</BaseButton
+        >
+      </header>
+      <p class="admin-notice">
+        <Info :size="18" aria-hidden="true" /><span
+          ><strong>모의 데이터</strong> · 실제 운영 지표가 아닙니다. 백엔드 연결 없이
+          동작합니다.</span
+        >
+      </p>
+      <section class="admin-period" aria-labelledby="period-heading">
+        <div>
+          <h2 id="period-heading">조회 기간</h2>
+          <p>한국 표준시(KST) · 시작일과 종료일 포함</p>
+        </div>
+        <div class="admin-period__fields">
+          <label for="admin-from"
+            >시작일<input
+              id="admin-from"
+              v-model="from"
+              type="date"
+              :aria-invalid="!!periodError"
+              aria-describedby="period-error"
+          /></label>
+          <span class="admin-period__separator" aria-hidden="true">~</span>
+          <label for="admin-to"
+            >종료일<input
+              id="admin-to"
+              v-model="to"
+              type="date"
+              :aria-invalid="!!periodError"
+              aria-describedby="period-error"
+          /></label>
+        </div>
+        <p v-if="periodError" id="period-error" class="admin-error" role="alert">
+          {{ periodError }}
+        </p>
+        <span v-else id="period-error" class="admin-sr-only"
+          >기간을 변경하면 요약과 요청 목록을 다시 조회합니다.</span
+        >
+      </section>
+
+      <section class="admin-summary" aria-labelledby="summary-heading" :aria-busy="loadingSummary">
+        <div class="admin-section-heading">
+          <h2 id="summary-heading">기간 요약</h2>
+          <span>선택한 기간의 전체 요청 기준</span>
+        </div>
+        <div v-if="loadingSummary" class="admin-summary__loading" role="status">
+          <span class="admin-sr-only">요약을 불러오는 중입니다.</span
+          ><BaseSkeleton v-for="index in 5" :key="index" height="90px" />
+        </div>
+        <div v-else-if="summaryError" class="admin-feedback" role="alert">
+          <p>{{ summaryError }}</p>
+          <BaseButton variant="secondary" @click="refresh">요약 다시 시도</BaseButton>
+        </div>
+        <template v-else-if="summary">
+          <dl class="admin-counts">
+            <div
+              v-for="metric in statusMetrics"
+              :key="metric.key"
+              :class="`admin-counts__${metric.key}`"
+            >
+              <dt>{{ metric.label }}</dt>
+              <dd>{{ number(metric.value) }}<small v-if="metric.value != null">건</small></dd>
+            </div>
+          </dl>
+          <div class="admin-response">
+            <div class="admin-response__heading">
+              <h3>응답 유형</h3>
+              <span
+                >FAQ 응답 비중 <strong>{{ ratio }}</strong></span
+              >
+            </div>
+            <div
+              v-if="faqRatio != null"
+              class="admin-response__bar"
+              role="img"
+              :aria-label="`FAQ 응답 비중 ${ratio}. 나머지는 LLM 응답입니다.`"
+            >
+              <span :style="{ inlineSize: `${faqRatio * 100}%` }"></span>
+            </div>
+            <p v-else class="admin-response__empty">비중을 산출할 응답이 없습니다.</p>
+            <div class="admin-response__legend">
+              <span
+                ><i class="admin-response__faq" aria-hidden="true"></i>FAQ
+                <b>{{ number(summary.faqResponses) }}건</b></span
+              ><span
+                ><i class="admin-response__llm" aria-hidden="true"></i>LLM
+                <b>{{ number(summary.llmResponses) }}건</b></span
+              >
+            </div>
+            <p class="admin-hint">FAQ ÷ (FAQ + LLM) 기준이며, 판정 채택률과는 다른 지표입니다.</p>
+          </div>
+          <dl class="admin-usage">
+            <div v-for="metric in usageMetrics" :key="metric.label">
+              <dt>{{ metric.label }}</dt>
+              <dd>{{ number(metric.value) }}</dd>
+            </div>
+            <div>
+              <dt>평균 응답 지연 <span>성공 요청만</span></dt>
+              <dd>{{ duration(summary.averageLatencyMs) }}</dd>
+            </div>
+          </dl>
+        </template>
+      </section>
+
+      <section class="admin-requests" aria-labelledby="requests-heading">
+        <div class="admin-section-heading">
+          <h2 id="requests-heading">요청 내역</h2>
+          <span>최신 요청부터 표시 · 시각 KST</span>
+        </div>
+        <div class="admin-filters">
+          <label for="admin-status"
+            >상태<select id="admin-status" v-model="status">
+              <option value="">전체 상태</option>
+              <option value="SUCCESS">성공</option>
+              <option value="FAILED">실패</option>
+              <option value="CANCELLED">취소</option>
+              <option value="RUNNING">진행 중</option>
+            </select></label
+          >
+          <label for="admin-type"
+            >응답 유형<select id="admin-type" v-model="responseType">
+              <option value="">전체 응답 유형</option>
+              <option value="FAQ">FAQ</option>
+              <option value="LLM">LLM</option>
+            </select></label
+          >
+          <p>상태·응답 유형 필터는 이 목록에만 적용됩니다.</p>
+        </div>
+        <p class="admin-sr-only" role="status">
+          {{
+            loadingRequests ? '요청 목록을 불러오는 중입니다.' : `요청 ${requests.length}건 표시`
+          }}
+        </p>
+        <div :aria-busy="loadingRequests || loadingMore">
+          <div v-if="loadingRequests" class="admin-requests__loading">
+            <BaseSkeleton v-for="index in 5" :key="index" height="62px" />
+          </div>
+          <template v-else>
+            <div
+              v-if="requests.length"
+              class="admin-table-scroll"
+              role="region"
+              aria-label="요청 내역 표, 가로로 스크롤할 수 있습니다"
+              tabindex="0"
+            >
+              <table class="admin-table">
+                <caption class="admin-sr-only">
+                  선택한 기간의 상담 요청별 처리 결과
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">요청 ID / 생성 시각</th>
+                    <th scope="col">상태</th>
+                    <th scope="col">응답</th>
+                    <th scope="col">지연</th>
+                    <th scope="col"><span class="admin-sr-only">상세</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template v-for="request in requests" :key="request.requestId"
+                    ><tr
+                      :class="{ 'admin-table__expanded': expanded.has(String(request.requestId)) }"
+                    >
+                      <th scope="row">
+                        <span class="admin-table__id">{{ request.requestId }}</span><time
+                          :datetime="request.createdAt"
+                          >{{ date(request.createdAt) }}</time
+                        >
+                      </th>
+                      <td>
+                        <span
+                          class="admin-status"
+                          :class="`admin-status--${request.status.toLowerCase()}`"
+                          >{{ statusLabels[request.status] ?? request.status }}</span
+                        >
+                      </td>
+                      <td>{{ request.responseType ?? '미측정' }}</td>
+                      <td>{{ duration(request.latencyMs) }}</td>
+                      <td>
+                        <button
+                          class="admin-expand"
+                          type="button"
+                          :aria-label="`요청 ${request.requestId} 상세 보기`"
+                          :aria-expanded="expanded.has(String(request.requestId))"
+                          :aria-controls="`request-${request.requestId}`"
+                          @click="toggle(request.requestId)"
+                        >
+                          <ChevronUp
+                            v-if="expanded.has(String(request.requestId))"
+                            :size="18"
+                            aria-hidden="true"
+                          /><ChevronDown v-else :size="18" aria-hidden="true" />
+                        </button>
+                      </td>
+                    </tr>
+                    <tr
+                      v-if="expanded.has(String(request.requestId))"
+                      :id="`request-${request.requestId}`"
+                      class="admin-table__detail"
+                    >
+                      <td colspan="5">
+                        <dl class="admin-detail">
+                          <div>
+                            <dt>FAQ 유사도</dt>
+                            <dd>
+                              {{
+                                request.faqSimilarity == null
+                                  ? '미측정'
+                                  : request.faqSimilarity.toFixed(4)
+                              }}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt>JEV 판정</dt>
+                            <dd>
+                              {{
+                                request.jevResult == null
+                                  ? '미측정'
+                                  : (jevLabels[request.jevResult] ?? request.jevResult)
+                              }}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt>LLM 호출</dt>
+                            <dd>{{ number(request.llmCallCount) }}</dd>
+                          </div>
+                          <div>
+                            <dt>입력 토큰</dt>
+                            <dd>{{ number(request.inputTokens) }}</dd>
+                          </div>
+                          <div>
+                            <dt>출력 토큰</dt>
+                            <dd>{{ number(request.outputTokens) }}</dd>
+                          </div>
+                          <div>
+                            <dt>임베딩 토큰</dt>
+                            <dd>{{ number(request.embeddingTokens) }}</dd>
+                          </div>
+                          <div>
+                            <dt>오류 코드</dt>
+                            <dd>{{ request.errorCode ?? '미측정' }}</dd>
+                          </div>
+                          <div class="admin-detail__model">
+                            <dt>모델별 사용량</dt>
+                            <dd>
+                              <template v-if="request.modelUsage?.calls.length">
+                                <div
+                                  v-for="(call, index) in request.modelUsage.calls"
+                                  :key="index"
+                                  class="admin-model-call"
+                                >
+                                  <strong>{{ call.model ?? '모델 미측정' }}</strong>
+                                  <span
+                                    >입력 {{ number(call.inputTokens) }} · 출력
+                                    {{ number(call.outputTokens) }}</span
+                                  >
+                                </div>
+                              </template>
+                              <span v-else>미측정</span>
+                            </dd>
+                          </div>
+                        </dl>
+                      </td>
+                    </tr></template
+                  >
+                </tbody>
+              </table>
+            </div>
+            <div v-if="requestsError" class="admin-feedback" role="alert">
+              <p>{{ requestsError }}</p>
+              <BaseButton variant="secondary" @click="requests.length ? loadMore() : refresh()"
+                >목록 다시 시도</BaseButton
+              >
+            </div>
+            <div v-else-if="!requests.length" class="admin-feedback" role="status">
+              <h3>해당하는 요청이 없습니다</h3>
+              <p>조회 기간이나 목록 필터를 변경해 주세요.</p>
+            </div>
+            <div v-else class="admin-requests__footer">
+              <span>{{ number(requests.length) }}건 표시</span
+              ><BaseButton
+                v-if="hasMore"
+                variant="secondary"
+                :loading="loadingMore"
+                @click="loadMore"
+                >더 보기</BaseButton
+              ><span v-else>마지막 요청입니다.</span>
+            </div>
+          </template>
+        </div>
+        <p class="admin-hint admin-requests__note">
+          미측정은 수집되지 않은 값입니다. 질문·답변 원문과 회원·상담방 정보는 제공하지 않습니다.
+        </p>
+      </section>
+    </main>
+  </div>
+</template>
+
+<style scoped lang="scss">
+.admin-page {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  min-block-size: 100dvh;
+  font-variant-numeric: tabular-nums;
+}
+.admin-sidebar {
+  position: sticky;
+  inset-block-start: 0;
+  block-size: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: 32px 24px;
+  background: var(--sidebar);
+  .brand-signature {
+    align-self: start;
+  }
+  nav {
+    margin-block-start: 24px;
+  }
+  a {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    min-block-size: 48px;
+    padding: 12px;
+    border-radius: var(--radius-control);
+    color: var(--brand-navy);
+    text-decoration: none;
+    font-size: var(--type-label);
+    &:hover {
+      background: var(--surface);
+    }
+  }
+  .admin-sidebar__selected {
+    background: var(--selected);
+    color: var(--selected-text);
+    font-weight: 700;
+  }
+  .admin-sidebar__back {
+    margin-block-start: auto;
+  }
+  p {
+    margin: 0 12px;
+    color: var(--text-secondary);
+    font-size: var(--type-caption);
+  }
+}
+.admin-main {
+  min-inline-size: 0;
+  max-inline-size: 1440px;
+  inline-size: 100%;
+  padding: 44px clamp(24px, 4vw, 64px) 48px;
+}
+.admin-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  h1 {
+    margin: 0;
+    color: var(--brand-navy);
+    font-size: 2rem;
+    letter-spacing: -0.025em;
+  }
+  p {
+    margin: 8px 0 0;
+    color: var(--text-secondary);
+    font-size: var(--type-label);
+  }
+  .base-button {
+    --control-height: 44px;
+    flex: none;
+  }
+}
+.admin-notice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 24px 0 32px;
+  color: var(--text-secondary);
+  font-size: var(--type-caption);
+  svg {
+    flex: none;
+    margin-block-start: 2px;
+  }
+  strong {
+    color: var(--brand-navy);
+  }
+}
+h2,
+h3,
+p,
+dl,
+dd {
+  margin: 0;
+}
+h2 {
+  font-size: 1.125rem;
+}
+h3 {
+  font-size: var(--type-label);
+}
+.admin-period {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--sidebar);
+  > div > p {
+    margin-block-start: 4px;
+    color: var(--text-secondary);
+    font-size: var(--type-caption);
+  }
+}
+.admin-period__fields,
+.admin-filters {
+  display: flex;
+  gap: 16px;
+  align-items: end;
+}
+label {
+  display: grid;
+  gap: 5px;
+  font-size: var(--type-caption);
+  font-weight: 600;
+}
+input,
+select {
+  min-block-size: 44px;
+  min-inline-size: 150px;
+  max-inline-size: 100%;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-control);
+  padding: 8px 12px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: var(--type-label);
+}
+.admin-period__separator {
+  align-self: end;
+  padding-block-end: 10px;
+  color: var(--text-secondary);
+}
+.admin-error {
+  inline-size: 100%;
+  color: var(--danger);
+  font-size: var(--type-label);
+}
+.admin-section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-block: 32px 16px;
+  > span {
+    color: var(--text-secondary);
+    font-size: var(--type-caption);
+  }
+}
+.admin-summary {
+  min-inline-size: 0;
+}
+.admin-counts {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+  background: var(--surface);
+  > div {
+    padding: 20px 22px;
+  }
+  dt {
+    color: var(--text-secondary);
+    font-size: var(--type-label);
+  }
+  dd {
+    margin-block-start: 8px;
+    font-size: clamp(1.5rem, 2vw, 2rem);
+    font-weight: 700;
+    line-height: 1.4;
+  }
+  small {
+    margin-inline-start: 6px;
+    font-size: var(--type-caption);
+    font-weight: 400;
+  }
+  .admin-counts__total {
+    background: var(--brand-navy);
+    color: var(--on-brand);
+    dt {
+      color: var(--on-brand-muted);
+    }
+  }
+  .admin-counts__failed dd {
+    color: var(--danger);
+  }
+}
+.admin-response {
+  padding: 24px 0;
+  border-block-end: 1px solid var(--border);
+}
+.admin-response__heading,
+.admin-response__legend {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: var(--type-label);
+  strong {
+    margin-inline-start: 8px;
+    color: var(--selected-text);
+  }
+}
+.admin-response__bar {
+  block-size: 14px;
+  margin-block: 16px 12px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--brand-blue);
+  > span {
+    display: block;
+    block-size: 100%;
+    background: var(--brand-teal);
+    transition: inline-size var(--motion-normal) var(--motion-ease);
+  }
+}
+.admin-response__legend {
+  justify-content: start;
+  gap: 28px;
+  > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  b {
+    font-weight: 650;
+  }
+  i {
+    inline-size: 9px;
+    block-size: 9px;
+    border-radius: 2px;
+  }
+}
+.admin-response__faq {
+  background: var(--brand-teal);
+}
+.admin-response__llm {
+  background: var(--brand-blue);
+}
+.admin-hint {
+  margin-block-start: 12px;
+  color: var(--text-secondary);
+  font-size: var(--type-caption);
+}
+.admin-response__empty {
+  margin-block: 14px;
+  color: var(--text-secondary);
+  font-size: var(--type-label);
+}
+.admin-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 32px;
+  padding-block: 24px;
+  border-block-end: 1px solid var(--border);
+  > div {
+    flex: 1 1 125px;
+  }
+  dt {
+    color: var(--text-secondary);
+    font-size: var(--type-caption);
+    span {
+      display: block;
+      font-size: 0.75rem;
+    }
+  }
+  dd {
+    margin-block-start: 8px;
+    font-size: 1.125rem;
+    font-weight: 650;
+  }
+}
+.admin-filters {
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-block-end: 20px;
+  p {
+    flex: 1 1 220px;
+    align-self: end;
+    padding-block-end: 10px;
+    color: var(--text-secondary);
+    font-size: var(--type-caption);
+  }
+}
+.admin-table-scroll {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow: auto;
+  scrollbar-color: var(--outline) var(--sidebar);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+}
+.admin-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: var(--type-label);
+  th {
+    text-align: start;
+  }
+  thead {
+    background: var(--sidebar);
+    th {
+      padding: 12px 16px;
+      white-space: nowrap;
+      font-size: var(--type-caption);
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+  }
+  tbody {
+    background: var(--surface);
+  }
+  tbody th,
+  td {
+    padding: 12px 16px;
+    border-block-start: 1px solid var(--border);
+  }
+  tbody th {
+    min-inline-size: 200px;
+    font-weight: 500;
+  }
+  time {
+    display: block;
+    margin-block-start: 3px;
+    color: var(--text-secondary);
+    font-size: var(--type-caption);
+  }
+  td {
+    white-space: nowrap;
+  }
+  td:last-child {
+    inline-size: 60px;
+    padding: 6px;
+  }
+  .admin-table__expanded,
+  .admin-table__detail {
+    background: var(--sidebar);
+  }
+  .admin-table__detail td {
+    padding: 20px 24px 24px;
+  }
+}
+.admin-table__id {
+  display: block;
+  overflow-wrap: anywhere;
+  max-inline-size: 34ch;
+}
+.admin-status {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 5px;
+  font-size: var(--type-caption);
+  color: var(--text-secondary);
+  background: var(--sidebar);
+  white-space: nowrap;
+  &--success {
+    color: var(--selected-text);
+    background: var(--selected);
+  }
+  &--failed {
+    color: var(--danger);
+    background: #f7e8e8;
+  }
+  &--running {
+    color: var(--brand-blue);
+    background: #e2eafa;
+  }
+}
+.admin-expand {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--brand-navy);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease);
+  &:hover {
+    background: var(--selected);
+  }
+}
+.admin-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 32px;
+  animation: detail-reveal var(--motion-normal) var(--motion-ease);
+  > div {
+    flex: 1 1 110px;
+    white-space: normal;
+  }
+  dt {
+    color: var(--text-secondary);
+    font-size: var(--type-caption);
+  }
+  dd {
+    margin-block-start: 4px;
+    font-weight: 550;
+  }
+  .admin-detail__model {
+    flex-basis: 100%;
+  }
+  .admin-model-call {
+    overflow-wrap: anywhere;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    padding-block: 6px;
+    strong {
+      font-weight: 600;
+    }
+    span {
+      color: var(--text-secondary);
+    }
+  }
+}
+.admin-requests__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block: 16px;
+  color: var(--text-secondary);
+  font-size: var(--type-caption);
+  .base-button {
+    --control-height: 44px;
+    min-inline-size: 140px;
+  }
+}
+.admin-requests__note {
+  padding-block-start: 12px;
+}
+.admin-feedback {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+  padding: 28px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--sidebar);
+  p {
+    color: var(--text-secondary);
+  }
+  &[role='alert'] p {
+    color: var(--danger);
+  }
+}
+.admin-summary__loading {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px;
+}
+.admin-requests__loading {
+  display: grid;
+  gap: 8px;
+}
+.admin-sr-only,
+.admin-page__skip:not(:focus) {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.admin-page__skip:focus {
+  position: fixed;
+  inset: 8px auto auto 8px;
+  padding: 12px;
+  background: var(--surface);
+  z-index: 10;
+  color: var(--brand-blue);
+}
+@keyframes detail-reveal {
+  from {
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@media (min-width: 1600px) {
+  .admin-main {
+    margin-inline: auto;
+  }
+}
+@media (max-width: 1100px) {
+  .admin-page {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+  .admin-sidebar {
+    padding-inline: 16px;
+  }
+  .admin-main {
+    padding-inline: 24px;
+  }
+  .admin-counts > div {
+    padding: 16px 12px;
+  }
+}
+@media (max-width: 760px) {
+  .admin-page {
+    display: block;
+  }
+  .admin-sidebar {
+    position: static;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    block-size: auto;
+    padding: 16px 20px;
+    flex-wrap: wrap;
+    nav {
+      margin: 0 0 0 auto;
+    }
+    .admin-sidebar__back {
+      margin: 0;
+      padding: 4px 0;
+    }
+    > p {
+      display: none;
+    }
+  }
+  .admin-main {
+    padding: 28px 20px 36px;
+  }
+  .admin-header {
+    align-items: start;
+    h1 {
+      font-size: 1.65rem;
+    }
+    .base-button {
+      padding-inline: 12px;
+      font-size: var(--type-caption);
+    }
+  }
+  .admin-period {
+    padding: 16px;
+  }
+  .admin-period__fields {
+    inline-size: 100%;
+    gap: 10px;
+    label {
+      flex: 1;
+      min-inline-size: 0;
+    }
+    input {
+      inline-size: 100%;
+      min-inline-size: 0;
+      padding-inline: 8px;
+    }
+  }
+  .admin-counts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    > .admin-counts__total {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      dd {
+        margin: 0;
+      }
+    }
+    > div {
+      padding: 16px 10px;
+    }
+    dd {
+      font-size: 1.4rem;
+    }
+    small {
+      margin-inline-start: 3px;
+    }
+  }
+  .admin-response__heading {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .admin-filters {
+    select {
+      inline-size: 100%;
+      min-inline-size: 0;
+    }
+    label {
+      flex: 1;
+      min-inline-size: 0;
+    }
+    p {
+      flex-basis: 100%;
+      padding: 0;
+    }
+  }
+  .admin-usage {
+    gap: 20px;
+    > div {
+      flex: 1 1 40%;
+    }
+  }
+  .admin-summary__loading {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin-detail {
+    animation: none;
+  }
+}
+</style>

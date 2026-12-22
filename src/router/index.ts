@@ -17,6 +17,8 @@ export function createAppRouter(
     if (!auth.initialized) await auth.initialize()
 
     if (to.meta.requiresAuth && !auth.isAuthenticated) return { name: 'login', replace: true }
+    if (to.meta.requiresAdmin && auth.member?.memberRole !== 'ADMIN')
+      return { name: 'forbidden', replace: true }
     if (to.meta.guestOnly && auth.isAuthenticated) return { name: 'chat', replace: true }
   })
 
