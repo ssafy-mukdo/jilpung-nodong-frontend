@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 import {
   details,
   emptySummary,
+  failedRow,
   faqRow,
   llmRow,
   llmRowCursor,
@@ -11,6 +12,12 @@ import {
   onePage,
   runningRow,
   summary,
+  twoCallRow,
+  undeterminedRow,
+  unjudgedRow,
+  unmeasuredEmbeddingRow,
+  unreportedRow,
+  unroutedRow,
 } from './adminMetricsFixtures'
 import { expect, test } from './fixtures'
 
@@ -140,13 +147,16 @@ test('빈 기간과 값이 없는 지표는 NaN이나 임의의 0 없이 표시�
   await page.goto('/dev/admin?scenario=empty')
   await expect(page.getByText(/요청.*없|없.*요청/).first()).toBeVisible()
   await expect(details(page)).toHaveCount(0)
-  await expect(page.getByText('산출 불가', { exact: true })).toBeVisible()
+  // FAQ 응답 비중과 평균 응답 지연 두 곳이다.
+  await expect(page.getByText('산출 불가', { exact: true })).toHaveCount(2)
   await expect(page.getByRole('button', { name: '더 보기', exact: true })).toHaveCount(0)
   await expect(page.locator('main')).not.toContainText(/NaN|Infinity/)
   await page.goto('/dev/admin?scenario=null')
   await expect(details(page)).toHaveCount(20)
-  await details(page).first().click()
-  await expect(page.getByText('N/A', { exact: true }).first()).toBeVisible()
+  // 첫 행은 진행 중이라 끝난 요청인 둘째 행을 펼친다.
+  await details(page).nth(1).click()
+  for (const term of [/^입력 토큰$/, /^출력 토큰$/, /^모델 호출 내역$/])
+    await expect(field(page, '.admin-detail', term)).toHaveText('미집계')
   await expect(page.locator('main')).not.toContainText(/NaN|Infinity/)
 })
 
@@ -205,7 +215,7 @@ test('관리자 경로는 시나리오 쿼리를 무시하고 실제 API 응답�
   expect(urls.requests).toHaveLength(1)
 })
 
-test('값이 없는 지표는 N/A로, 0은 0으로 표시한다', async ({ page }) => {
+test('값이 없는 지표는 자리별 문구로, 0은 0으로 표시한다', async ({ page }) => {
   await mockSession(page)
   await mockMetrics(page, (kind) => ({
     data:
@@ -222,40 +232,111 @@ test('값이 없는 지표는 N/A로, 0은 0으로 표시한다', async ({ page 
   }))
   await page.goto('/admin')
   await expect(field(page, '.admin-usage', /^LLM 호출$/)).toHaveText('0')
-  await expect(field(page, '.admin-usage', /^입력 토큰$/)).toHaveText('N/A')
-  await expect(field(page, '.admin-usage', /^출력 토큰$/)).toHaveText('N/A')
+  await expect(field(page, '.admin-usage', /^입력 토큰$/)).toHaveText('미집계')
+  await expect(field(page, '.admin-usage', /^출력 토큰$/)).toHaveText('미집계')
   await expect(field(page, '.admin-usage', /^임베딩 토큰$/)).toHaveText('0')
-  await expect(field(page, '.admin-usage', /평균 응답 지연/)).toHaveText('N/A')
+  await expect(field(page, '.admin-usage', /평균 응답 지연/)).toHaveText('산출 불가')
   const cells = page.locator('.admin-table tbody tr').first().getByRole('cell')
-  await expect(cells.nth(1)).toHaveText('N/A')
-  await expect(cells.nth(2)).toHaveText('N/A')
+  await expect(cells.nth(1)).toHaveText('진행 중')
+  await expect(cells.nth(2)).toHaveText('진행 중')
   await details(page).first().click()
-  for (const term of [
-    /^FAQ 유사도$/,
-    /^JEV 판정$/,
-    /^입력 토큰$/,
-    /^출력 토큰$/,
-    /^오류 코드$/,
-    /^모델별/,
-  ])
-    await expect(field(page, '.admin-detail', term)).toHaveText('N/A')
-  await expect(field(page, '.admin-detail', /^LLM 호출$/)).toHaveText('0')
-  await expect(page.locator('main')).not.toContainText(/미측정|NaN|Infinity/)
+  for (const [term, text] of [
+    [/^FAQ 유사도$/, '진행 중'],
+    [/^Decision Model 판정$/, '진행 중'],
+    [/^LLM 호출$/, '0'],
+    [/^입력 토큰$/, '진행 중'],
+    [/^출력 토큰$/, '진행 중'],
+    [/^임베딩 토큰$/, '진행 중'],
+    [/^오류 코드$/, '없음'],
+    [/^모델 호출 내역$/, '진행 중'],
+  ] as const)
+    await expect(field(page, '.admin-detail', term)).toHaveText(text)
+  await expect(page.locator('main')).not.toContainText(/N\/A|미측정|NaN|Infinity/)
 })
 
-test('모델별 사용량은 값이 null이면 N/A, 호출이 없으면 호출 없음으로 표시한다', async ({
+test('끝난 요청에 값이 없으면 진행 중이 아닌 문구로 표시한다', async ({ page }) => {
+  await mockSession(page)
+  await mockMetrics(page, (kind) => ({
+    data: kind === 'summary' ? summary : { ...onePage, content: [unroutedRow] },
+  }))
+  await page.goto('/admin')
+  const cells = page.locator('.admin-table tbody tr').first().getByRole('cell')
+  await expect(cells.nth(1)).toHaveText('없음')
+  await expect(cells.nth(2)).toHaveText('350 ms')
+  await details(page).first().click()
+  for (const [term, text] of [
+    [/^FAQ 유사도$/, '검색 안 함'],
+    [/^Decision Model 판정$/, '판정 안 함'],
+    [/^입력 토큰$/, '호출 없음'],
+    [/^출력 토큰$/, '호출 없음'],
+    [/^임베딩 토큰$/, '검색 안 함'],
+    [/^모델 호출 내역$/, '호출 없음'],
+  ] as const)
+    await expect(field(page, '.admin-detail', term)).toHaveText(text)
+})
+
+test('끝난 요청의 빈 값은 검색과 모델 호출 여부에 맞는 문구로 표시한다', async ({ page }) => {
+  await mockSession(page)
+  const content = [undeterminedRow, unjudgedRow, unmeasuredEmbeddingRow, unreportedRow]
+  await mockMetrics(page, (kind) => ({
+    data: kind === 'summary' ? summary : { ...onePage, content },
+  }))
+  await page.goto('/admin')
+  for (const [row, expected] of [
+    [undeterminedRow, [[/^FAQ 유사도$/, '값 없음']]],
+    [
+      unjudgedRow,
+      [
+        [/^FAQ 유사도$/, '값 없음'],
+        [/^Decision Model 판정$/, '판정 결과 없음'],
+      ],
+    ],
+    [unmeasuredEmbeddingRow, [[/^임베딩 토큰$/, '미집계']]],
+    [
+      unreportedRow,
+      [
+        [/^입력 토큰$/, '미집계'],
+        [/^출력 토큰$/, '미집계'],
+        [/^모델 호출 내역$/, '미집계'],
+      ],
+    ],
+  ] as const) {
+    await page.getByRole('button', { name: `요청 ${row.requestId} 상세 보기` }).click()
+    for (const [term, text] of expected)
+      await expect(field(page, `#request-${row.requestId} .admin-detail`, term)).toHaveText(text)
+  }
+})
+
+test('모델 호출 내역은 호출 순서를 붙이고 값이 없으면 호출 없음이나 진행 중으로 표시한다', async ({
   page,
 }) => {
   await mockSession(page)
   await page.goto('/admin')
+  await page.getByRole('button', { name: '더 보기', exact: true }).click()
+  await expect(details(page)).toHaveCount(5)
   const modelUsage = async ({ requestId }: { requestId: string }) => {
     await page.getByRole('button', { name: `요청 ${requestId} 상세 보기` }).click()
-    return field(page, `#request-${requestId} .admin-detail`, /^모델별/)
+    return field(page, `#request-${requestId} .admin-detail`, /^모델 호출 내역$/)
   }
-  await expect(await modelUsage(llmRow)).toContainText(/gpt-4\.1-mini\s*입력 480/)
+  const calls = async (row: { requestId: string }) =>
+    (await modelUsage(row)).locator('.admin-model-call')
+  await expect(await calls(llmRow)).toHaveText([
+    /^1차 호출\s*gpt-4\.1-mini\s*입력 480 \/ 출력 120$/,
+  ])
+  await expect(await calls(twoCallRow)).toHaveText([
+    /^1차 호출\s*gpt-4\.1-mini\s*입력 300 \/ 출력 40$/,
+    /^2차 호출\s*gpt-4\.1-mini\s*입력 660 \/ 출력 160$/,
+  ])
+  await expect(await calls(failedRow)).toHaveText([
+    /^1차 호출\s*모델명 미상\s*입력 미집계 \/ 출력 미집계$/,
+  ])
   await expect(await modelUsage(faqRow)).toHaveText('호출 없음')
-  await expect(await modelUsage(runningRow)).toHaveText('N/A')
-  await expect(page.getByText('N/A는 수집되지 않았거나 해당 없는 값입니다.')).toBeVisible()
+  for (const term of [/^입력 토큰$/, /^출력 토큰$/])
+    await expect(field(page, `#request-${faqRow.requestId} .admin-detail`, term)).toHaveText(
+      '호출 없음',
+    )
+  await expect(await modelUsage(runningRow)).toHaveText('진행 중')
+  await expect(page.getByText('미집계는 값을 보고받지 못한 항목입니다.')).toBeVisible()
 })
 
 test('요약 API가 403이면 권한 없음 화면으로 이동한다', async ({ page }) => {
@@ -274,7 +355,8 @@ test('요청이 없는 기간은 빈 목록을 안내한다', async ({ page }) =
   await page.goto('/admin')
   await expect(page.getByRole('heading', { name: '해당하는 요청이 없습니다' })).toBeVisible()
   await expect(details(page)).toHaveCount(0)
-  await expect(page.getByText('산출 불가', { exact: true })).toBeVisible()
+  await expect(page.locator('.admin-response__heading strong')).toHaveText('산출 불가')
+  await expect(field(page, '.admin-usage', /평균 응답 지연/)).toHaveText('산출 불가')
   await expect(page.getByRole('button', { name: '더 보기', exact: true })).toHaveCount(0)
 })
 

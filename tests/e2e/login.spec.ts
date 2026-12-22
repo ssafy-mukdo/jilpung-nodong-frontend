@@ -26,7 +26,7 @@ test('비회원이 홈에서 로그인 화면으로 이동하고 보호 경로�
   page,
 }) => {
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: '질풍노도' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '질풍노동' })).toBeVisible()
   await page.getByRole('link', { name: '로그인', exact: true }).click()
   await expect(page).toHaveURL(/\/login$/)
   await expect(page.getByRole('heading', { name: '로그인', level: 1 })).toBeVisible()

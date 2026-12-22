@@ -148,7 +148,7 @@ test('출처 종류를 한글로 보여주고 출처 없는 답변에는 근거�
     }),
   )
   await page.goto('/chat/1')
-  const answers = page.getByRole('article', { name: '질풍노도 답변' })
+  const answers = page.getByRole('article', { name: '질풍노동 답변' })
   const notice = '참고한 근거 자료가 없는 답변입니다.'
   await expect(answers).toHaveCount(2)
   await expect(answers.last()).toContainText(notice)

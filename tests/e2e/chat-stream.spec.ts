@@ -206,7 +206,7 @@ const posts = (requests: string[]) =>
 async function submit(page: Page) {
   await page.getByRole('textbox', { name: '상담할 내용' }).fill(question)
   await page.getByRole('button', { name: '질문 전송' }).click()
-  await expect(page.getByRole('article', { name: '질풍노도 답변' })).toContainText(partial.trim())
+  await expect(page.getByRole('article', { name: '질풍노동 답변' })).toContainText(partial.trim())
 }
 
 test('실제 분할 UTF-8 SSE를 점진 표시하고 중복 전송을 막으며 완료 기록과 출처를 유지한다', async ({
@@ -221,7 +221,7 @@ test('실제 분할 UTF-8 SSE를 점진 표시하고 중복 전송을 막으며 
     await page.getByRole('textbox', { name: '상담할 내용' }).press('Enter')
     expect(posts(mock.requests)).toHaveLength(1)
     mock.finish()
-    const assistant = page.getByRole('article', { name: '질풍노도 답변' })
+    const assistant = page.getByRole('article', { name: '질풍노동 답변' })
     await expect(assistant).toContainText(remainder)
     await expect(page.getByRole('article', { name: '내 질문' })).toHaveCount(1)
     await expect(assistant).toHaveCount(1)
@@ -308,7 +308,7 @@ test('상담 자료 조회 실패 안내는 기록 확인 뒤에도 링크 없�
     await submit(page)
     mock.finish()
     // The partial answer disappears once the saved history has been reloaded.
-    await expect(page.getByRole('article', { name: '질풍노도 답변' })).toHaveCount(0)
+    await expect(page.getByRole('article', { name: '질풍노동 답변' })).toHaveCount(0)
     await expect(page.getByRole('article', { name: '내 질문' })).toHaveCount(1)
     const guide = page
       .getByRole('alert')
@@ -370,14 +370,14 @@ test('새 상담은 모달 없이 입력하며 유효한 첫 질문에서만 방
     expect(posts(mock.requests)).toEqual(['POST /api/v1/chat-rooms'])
     await send.click()
     await expect(page).toHaveURL(/\/chat\/100$/)
-    await expect(page.getByRole('article', { name: '질풍노도 답변' })).toContainText(partial.trim())
+    await expect(page.getByRole('article', { name: '질풍노동 답변' })).toContainText(partial.trim())
     expect(posts(mock.requests)).toEqual([
       'POST /api/v1/chat-rooms',
       'POST /api/v1/chat-rooms',
       'POST /api/v1/chat-rooms/100/messages',
     ])
     mock.finish()
-    await expect(page.getByRole('article', { name: '질풍노도 답변' })).toContainText(remainder)
+    await expect(page.getByRole('article', { name: '질풍노동 답변' })).toContainText(remainder)
     await expect(page.getByRole('article', { name: '내 질문' })).toHaveCount(1)
   } finally {
     await mock.close()
@@ -393,7 +393,7 @@ test('모바일 스트림을 하단에서 따라가고 위로 스크롤하면 �
     await page.evaluate(() => document.fonts.ready)
     await page.getByRole('textbox', { name: '상담할 내용' }).fill(question)
     await page.getByRole('button', { name: '질문 전송' }).click()
-    await expect(page.getByRole('article', { name: '질풍노도 답변' }).last()).toContainText(
+    await expect(page.getByRole('article', { name: '질풍노동 답변' }).last()).toContainText(
       partial.trim(),
     )
     const history = page.getByRole('region', { name: '대화 내역' })
@@ -405,7 +405,7 @@ test('모바일 스트림을 하단에서 따라가고 위로 스크롤하면 �
       el.dispatchEvent(new Event('scroll'))
     })
     mock.finish()
-    await expect(page.getByRole('article', { name: '질풍노도 답변' }).last()).toContainText(
+    await expect(page.getByRole('article', { name: '질풍노동 답변' }).last()).toContainText(
       remainder,
     )
     await expect.poll(() => history.evaluate((el) => el.scrollTop)).toBeLessThan(3)
@@ -431,10 +431,10 @@ test('Shift Enter와 한국어 조합 중 Enter는 전송하지 않고 일반 En
     expect(posts(mock.requests)).toHaveLength(0)
     await input.fill(question)
     await input.press('Enter')
-    await expect(page.getByRole('article', { name: '질풍노도 답변' })).toContainText(partial.trim())
+    await expect(page.getByRole('article', { name: '질풍노동 답변' })).toContainText(partial.trim())
     expect(posts(mock.requests)).toHaveLength(1)
     mock.finish()
-    await expect(page.getByRole('article', { name: '질풍노도 답변' })).toContainText(remainder)
+    await expect(page.getByRole('article', { name: '질풍노동 답변' })).toContainText(remainder)
   } finally {
     await mock.close()
   }
@@ -456,7 +456,7 @@ test('새 방의 첫 기록 조회가 실패해도 진행 중인 첫 답변을 �
     await expect
       .poll(() => posts(mock.requests))
       .toEqual(['POST /api/v1/chat-rooms', 'POST /api/v1/chat-rooms/100/messages'])
-    const assistant = page.getByRole('article', { name: '질풍노도 답변' })
+    const assistant = page.getByRole('article', { name: '질풍노동 답변' })
     await expect(assistant).toContainText(partial.trim())
     const retry = page.getByRole('button', { name: '다시 시도', exact: true })
     await expect(retry).toBeDisabled()
@@ -482,7 +482,7 @@ test('새 방의 첫 답변보다 늦게 만들어진 자동 제목을 헤더와
     await expect(page).toHaveURL(/\/chat\/100$/)
     await expect(page.getByRole('heading', { name: '새 상담', exact: true })).toBeVisible()
     mock.finish()
-    await expect(page.getByRole('article', { name: '질풍노도 답변' })).toContainText(remainder)
+    await expect(page.getByRole('article', { name: '질풍노동 답변' })).toContainText(remainder)
     await expect(page.getByRole('heading', { name: title })).toBeVisible()
     await expect(
       page.getByRole('navigation', { name: '상담 목록' }).getByRole('link', { name: title }),

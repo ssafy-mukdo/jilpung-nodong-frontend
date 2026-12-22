@@ -5,7 +5,7 @@ defineProps<{ compact?: boolean; heading?: boolean }>()
 <template>
   <div class="signature" :class="{ 'signature--compact': compact }">
     <Wind aria-hidden="true" :stroke-width="2.1" />
-    <component :is="heading ? 'h1' : 'span'" class="name">질풍노도</component>
+    <component :is="heading ? 'h1' : 'span'" class="name">질풍노동</component>
     <small v-if="!compact">AI 노동상담</small>
   </div>
 </template>

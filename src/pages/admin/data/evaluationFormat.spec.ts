@@ -4,7 +4,6 @@ import {
   decisionLabel,
   errorCodeLabel,
   evaluationStatusLabel,
-  formatCallsSaved,
   formatCostSaved,
   formatCount,
   formatGenerationTokens,
@@ -14,7 +13,7 @@ import {
   formatReductionPct,
   formatScore,
   formatSimilarity,
-  formatUsd,
+  formatUsdPer1000,
   responseTypeLabel,
   sourceTypeLabel,
 } from './evaluationFormat'
@@ -29,14 +28,12 @@ it('0은 값으로 표시하고 null과 undefined만 빈 표시를 쓴다', () =
   expect(formatSimilarity(0)).toBe('0.0000')
   expect(formatScore(0)).toBe('0.0000')
   expect(formatReductionPct(0, tokens)).toBe('0%')
-  expect(formatCallsSaved(0)).toBe('0회')
   for (const value of [null, undefined]) {
     expect(formatCount(value)).toBe('—')
     expect(formatLatency(value)).toBe('—')
     expect(formatSimilarity(value)).toBe('—')
     expect(formatScore(value)).toBe('—')
     expect(formatReductionPct(value, tokens)).toBe('—')
-    expect(formatCallsSaved(value)).toBe('—')
     expect(formatKstDateTime(value)).toBe('—')
     expect(evaluationStatusLabel(value)).toBe('—')
     expect(responseTypeLabel(value)).toBe('—')
@@ -56,56 +53,70 @@ it('숫자에 천 단위 구분을 넣고 생성 토큰은 둘 다 있을 때만
   expect(formatScore(0.95)).toBe('0.9500')
 })
 
-it('절감률은 부호에 따라 낱말을 바꾸고 소수 둘째 자리까지 표시한다', () => {
+it('절감률은 부호에 따라 낱말을 바꾸고 소수 첫째 자리까지 표시한다', () => {
   expect(formatReductionPct(85, latency)).toBe('85% 단축')
   expect(formatReductionPct(100, tokens)).toBe('100% 감소')
   expect(formatReductionPct(-12, latency)).toBe('12% 증가')
-  expect(formatReductionPct(71.0948608572009, latency)).toBe('71.09% 단축')
-  expect(formatReductionPct(-13.788355625491738, latency)).toBe('13.79% 증가')
-  expect(formatReductionPct(7.142857142857142, tokens)).toBe('7.14% 감소')
+  expect(formatReductionPct(94.62915601023018, tokens)).toBe('94.6% 감소')
+  expect(formatReductionPct(71.0948608572009, latency)).toBe('71.1% 단축')
+  expect(formatReductionPct(-13.788355625491738, latency)).toBe('13.8% 증가')
+  expect(formatReductionPct(7.142857142857142, tokens)).toBe('7.1% 감소')
   expect(formatReductionPct(-0.5, tokens)).toBe('0.5% 증가')
-  expect(formatReductionPct(-0.004, tokens)).toBe('0%')
+  expect(formatReductionPct(0.05, tokens)).toBe('0.1% 감소')
 })
 
-it('호출 횟수 차이는 감소와 증가로 표시한다', () => {
-  expect(formatCallsSaved(2)).toBe('2회 감소')
-  expect(formatCallsSaved(-1)).toBe('1회 증가')
+it('정확히 0일 때만 0%로 적고 반올림해 0이 되는 값은 0.1% 미만으로 적는다', () => {
+  expect(formatReductionPct(0, latency)).toBe('0%')
+  expect(formatReductionPct(-0, latency)).toBe('0%')
+  expect(formatReductionPct(0.03, latency)).toBe('0.1% 미만 단축')
+  expect(formatReductionPct(-0.03, latency)).toBe('0.1% 미만 증가')
+  expect(formatReductionPct(0.04, tokens)).toBe('0.1% 미만 감소')
+  const noWords = { down: '', up: '' }
+  expect(formatReductionPct(0.03, noWords)).toBe('0.1% 미만')
+  expect(formatReductionPct(-0.03, noWords)).toBe('0.1% 미만')
+})
+
+it('유한하지 않은 비율은 빈 표시를 쓴다', () => {
+  for (const value of [Number.NaN, Infinity, -Infinity]) {
+    expect(formatReductionPct(value, latency)).toBe('—')
+  }
 })
 
 it.each<[number | null | undefined, string]>([
   [0, '$0'],
   [-0, '$0'],
-  [0.000001, '$0.000001'],
-  [0.0000004, '$0.000001 미만'],
-  [0.0000005, '$0.000001'],
-  [1e-7, '$0.000001 미만'],
-  [0.000412, '$0.000412'],
-  [0.1, '$0.100000'],
-  [0.999999, '$0.999999'],
-  [0.9999995, '$1.00'],
-  [1, '$1.00'],
-  [1.00499999, '$1.00'],
-  [1.005, '$1.01'],
-  [1234.5, '$1,234.50'],
-  [-0.000019, '-$0.000019'],
-  [-1234.5, '-$1,234.50'],
-  [-0.0000004, '$0.000001 미만'],
+  [0.000391, '$0.39'],
+  [0.000021, '$0.02'],
+  [0.000019, '$0.02'],
+  [0.000002, '$0.01 미만'],
+  [4e-7, '$0.01 미만'],
+  [0.0000049, '$0.01 미만'],
+  [0.000005, '$0.01'],
+  // 1,000을 곱한 값이 0.035보다 조금 작게 나와도 올림한다.
+  [0.000035, '$0.04'],
+  [0.000385, '$0.39'],
+  [0.001005, '$1.01'],
+  [0.002088, '$2.09'],
+  [1.2345, '$1,234.50'],
+  [-0.000021, '-$0.02'],
+  [-1.2345, '-$1,234.50'],
+  [-4e-7, '$0.01 미만'],
   [null, '—'],
   [undefined, '—'],
   [Number.NaN, '—'],
   [Number.POSITIVE_INFINITY, '—'],
   [Number.NEGATIVE_INFINITY, '—'],
-])('금액 %s은 %s로 표시하고 지수 표기를 쓰지 않는다', (value, expected) => {
-  expect(formatUsd(value)).toBe(expected)
-  expect(formatUsd(value)).not.toMatch(/e/i)
+])('금액 %s은 1,000건으로 환산해 %s로 표시하고 지수 표기를 쓰지 않는다', (value, expected) => {
+  expect(formatUsdPer1000(value)).toBe(expected)
+  expect(formatUsdPer1000(value)).not.toMatch(/e/i)
 })
 
-it('절감액은 부호를 떼고 절감과 증가를 낱말로 구분한다', () => {
-  expect(formatCostSaved(0.0001)).toBe('$0.000100 절감')
-  expect(formatCostSaved(-0.000019)).toBe('$0.000019 증가')
-  expect(formatCostSaved(1234.5)).toBe('$1,234.50 절감')
-  expect(formatCostSaved(0.0000004)).toBe('$0.000001 미만 절감')
-  expect(formatCostSaved(-1e-7)).toBe('$0.000001 미만 증가')
+it('절감액은 1,000건으로 환산해 부호를 떼고 절감과 증가를 낱말로 구분한다', () => {
+  expect(formatCostSaved(0.00037)).toBe('$0.37 절감')
+  expect(formatCostSaved(-0.000021)).toBe('$0.02 증가')
+  expect(formatCostSaved(1.2345)).toBe('$1,234.50 절감')
+  expect(formatCostSaved(4e-7)).toBe('$0.01 미만 절감')
+  expect(formatCostSaved(-4e-7)).toBe('$0.01 미만 증가')
   expect(formatCostSaved(0)).toBe('$0')
   expect(formatCostSaved(-0)).toBe('$0')
   for (const value of [null, undefined, Number.NaN, Infinity, -Infinity]) {

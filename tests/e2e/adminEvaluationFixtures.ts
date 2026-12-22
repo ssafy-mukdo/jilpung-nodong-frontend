@@ -297,6 +297,8 @@ export const increasedDetail = {
   optimized: {
     ...faqDetail.optimized,
     responseType: 'LLM',
+    // 아래 latencyReductionPct -40에 맞춰 기준 방식 8,000 ms보다 40% 길다.
+    latencyMs: 11200,
     llmCallCount: 3,
     inputTokens: 1800,
     outputTokens: 200,
@@ -358,6 +360,14 @@ export const longDetail = {
       embeddingCost(24, 0.000002),
     ),
   },
+}
+
+// 금액이 네 자리로 커져도 좁은 화면에서 넘치지 않는지 보는 응답이다.
+export const largeCostDetail = {
+  ...faqDetail,
+  baseline: { ...faqDetail.baseline, cost: cost(1.2345, false) },
+  optimized: { ...faqDetail.optimized, cost: cost(0.98765, false) },
+  comparison: { ...faqDetail.comparison, costSavedUsd: 0.24685, costReductionPct: 20 },
 }
 
 const summaryRow = {

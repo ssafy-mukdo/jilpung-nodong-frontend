@@ -10,6 +10,7 @@ import {
   firstHistoryPage,
   historyPage,
   increasedDetail,
+  largeCostDetail,
   longDetail,
   longHistoryPage,
   longRoomsPage,
@@ -103,8 +104,15 @@ const value = (scope: Locator, term: string) =>
   scope
     .locator('dt', { hasText: new RegExp(`^${term.replace(/[()]/g, '\\$&')}$`) })
     .locator('xpath=following-sibling::dd')
-// 비용 요약의 글 줄이다. 위에서부터 절감액, 안내, 양쪽 총합 순서다.
+// 비용 요약의 글 줄이다. 비교하면 금액과 비율, 환산 기준 순서이고
+// 비교하지 못하면 비교 불가, 안내, 양쪽 총합 순서다.
 const costSummary = (page: Page) => value(comparisonSummary(page), '비용').locator('p')
+// 비교 값 한 줄이다. 화면에 보이는 쌍, 읽어 주는 문구, 비율 순서다.
+const change = (page: Page, term: string) =>
+  value(comparisonSummary(page), term).locator(
+    '[aria-hidden="true"], .admin-sr-only, .eval-summary__chunk:last-child',
+  )
+const costFigure = (page: Page) => costSummary(page).first()
 // 카드의 모델 한 행이다. 이름, 금액, 토큰 순서의 글 줄을 준다.
 const costRow = (scope: Locator, role: string) =>
   scope.getByRole('listitem').filter({ hasText: role }).locator('p')
@@ -134,10 +142,11 @@ test('FAQ 채택 결과를 두 카드와 요약으로 보여주고 비교 요청
   await expect(value(baseline, '응답 경로')).toHaveText('LLM')
   await expect(value(baseline, '응답 시간')).toHaveText('8,000 ms')
   await expect(value(baseline, '생성 LLM 호출 수')).toHaveText('2')
-  await expect(costTotal(baseline)).toHaveText('$0.000391')
+  await expect(baseline.getByText('1,000건당 비용', { exact: true })).toBeVisible()
+  await expect(costTotal(baseline)).toHaveText('$0.39')
   await expect(costRow(baseline, '답변 생성')).toHaveText([
     '답변 생성 gpt-4.1-mini',
-    '$0.000391',
+    '$0.39',
     '입력 1,800, 출력 200 토큰',
   ])
   await expect(baseline.locator('dt', { hasText: '토큰' })).toHaveCount(0)
@@ -145,16 +154,16 @@ test('FAQ 채택 결과를 두 카드와 요약으로 보여주고 비교 요청
   await expect(baseline.getByText(faqDetail.baseline.sources[0]!.title)).toBeVisible()
   await expect(baseline.getByText(/문서번호|답변일/)).toHaveCount(0)
   await expect(value(optimized, '응답 경로')).toHaveText('FAQ')
-  await expect(costTotal(optimized)).toHaveText('$0.000021')
+  await expect(costTotal(optimized)).toHaveText('$0.02')
   await expect(costRow(optimized, '답변 생성')).toHaveCount(0)
   await expect(costRow(optimized, 'FAQ 판정')).toHaveText([
     'FAQ 판정 gemini-decision-1',
-    '$0.000019',
+    '$0.02',
     '620 토큰',
   ])
   await expect(costRow(optimized, 'FAQ 검색 임베딩')).toHaveText([
     'FAQ 검색 임베딩 text-embedding-3-small',
-    '$0.000002',
+    '$0.01 미만',
     '입력 24, 출력 0 토큰',
   ])
   await expect(optimized.locator('dt', { hasText: '토큰' })).toHaveCount(0)
@@ -163,17 +172,28 @@ test('FAQ 채택 결과를 두 카드와 요약으로 보여주고 비교 요청
   await expect(value(optimized, '판정')).toHaveText('채택')
   await expect(value(optimized, '판정 점수')).toHaveText('0.9500')
   await expect(value(optimized, 'FAQ 판정 호출 수')).toHaveText('1')
-  await expect(comparisonSummary(page).locator('dt')).toHaveText([
-    '비용',
-    '생성 LLM 호출',
-    '응답 시간',
+  await expect(comparisonSummary(page).locator('dt')).toHaveText(['비용', '응답 시간'])
+  await expect(change(page, '비용')).toHaveText([
+    '$0.39 → $0.02',
+    '$0.39에서 $0.02로',
+    '94.6% 절감',
   ])
-  await expect(costSummary(page)).toHaveText([
-    '$0.000370 절감 (94.63%)',
-    '기준 방식 $0.000391, 개선 방식 $0.000021',
+  await expect(costSummary(page)).toHaveCount(2)
+  await expect(costSummary(page).nth(1)).toHaveText('1,000건당 기준, $0.37 절감')
+  await expect(costFigure(page)).not.toHaveClass(/eval-summary__saved--increased/)
+  await expect(change(page, '응답 시간')).toHaveText([
+    '8,000 ms → 1,200 ms',
+    '8,000 ms에서 1,200 ms로',
+    '85% 단축',
   ])
-  await expect(value(comparisonSummary(page), '생성 LLM 호출')).toHaveText('2회 감소')
-  await expect(value(comparisonSummary(page), '응답 시간')).toHaveText('85% 단축')
+  await expect(comparisonSummary(page)).not.toContainText('생성 LLM 호출')
+  await expect(
+    comparisonSummary(page).getByText(
+      '금액은 이번 실행 1건의 비용을 1,000건으로 환산한 값입니다.',
+      { exact: true },
+    ),
+  ).toBeVisible()
+  await expect(page.getByText(/1,000건으로 환산한 값/)).toHaveCount(1)
   await expect(comparisonSummary(page)).toContainText(
     '비용은 모델의 공식 정가와 측정된 토큰으로 계산한 추정값이며 실제 청구 금액과 다를 수 있습니다.',
   )
@@ -253,10 +273,16 @@ test('PARTIAL이면 성공한 답변을 남기고 실패한 카드에 오류 코
   await expect(value(optimized, '오류 코드')).toHaveText('AI_UNAVAILABLE')
   await expect(value(optimized, '응답 경로')).toHaveText('—')
   await expect(page.getByText('일부 실패', { exact: true }).first()).toBeVisible()
-  await expect(costSummary(page)).toHaveText(['비교 불가', '기준 방식 $0.000391, 개선 방식 —'])
-  await expect(value(comparisonSummary(page), '생성 LLM 호출')).toHaveText('—')
-  await expect(value(comparisonSummary(page), '응답 시간')).toHaveText('—')
-  await expect(costTotal(card(page, BASELINE))).toHaveText('$0.000391')
+  await expect(costSummary(page)).toHaveText([
+    '비교 불가',
+    '1,000건당 금액: 기준 방식 $0.39, 개선 방식 —',
+  ])
+  // 실패한 쪽에도 걸린 시간은 있지만 서버가 비율을 주지 않으면 비교하지 않는다.
+  await expect(value(comparisonSummary(page), '응답 시간')).toHaveText('비교 불가')
+  await expect(comparisonSummary(page).locator('dl')).not.toContainText(/→|%/)
+  // 비교하지 못해도 양쪽 총합이 보이면 환산 기준을 알린다.
+  await expect(page.getByText(/1,000건으로 환산한 값/)).toHaveCount(1)
+  await expect(costTotal(card(page, BASELINE))).toHaveText('$0.39')
   await expect(optimized.getByText('비용 정보 없음', { exact: true })).toBeVisible()
   await expect(optimized.getByText(/생성 LLM 토큰/)).toHaveCount(0)
 })
@@ -277,8 +303,8 @@ test('FAILED면 두 카드 모두 실패 안내를 보여준다', async ({ page 
     await expect(failed.getByText('출처가 없습니다.')).toBeVisible()
   }
   await expect(costSummary(page)).toHaveText(['비용 정보 없음'])
-  await expect(value(comparisonSummary(page), '생성 LLM 호출')).toHaveText('—')
-  await expect(value(comparisonSummary(page), '응답 시간')).toHaveText('—')
+  await expect(value(comparisonSummary(page), '응답 시간')).toHaveText('비교 불가')
+  await expect(comparisonSummary(page).locator('dl')).not.toContainText(/→|%/)
 })
 
 test('측정하지 못한 토큰과 실제 0을 구분해 보여준다', async ({ page }) => {
@@ -308,7 +334,7 @@ test('측정하지 못한 토큰과 실제 0을 구분해 보여준다', async (
   await expect(costSummary(page)).toHaveText([
     '비교 불가',
     '비용을 계산하지 못한 모델이 있어 절감액을 비교하지 않습니다.',
-    '기준 방식 —, 개선 방식 $0 (일부만 반영)',
+    '1,000건당 금액: 기준 방식 —, 개선 방식 $0 (일부만 반영)',
   ])
   await expect(
     baseline.getByText('비용을 계산하지 못한 모델이 있어 총합을 구하지 못했습니다.'),
@@ -322,14 +348,20 @@ test('음수 비교 수치는 증가로 보여준다', async ({ page }) => {
   await mockApi(page, { handlers: { [COMPARE]: reply(increasedDetail) } })
   await open(page)
   await run(page)
-  await expect(costSummary(page)).toHaveText([
-    '$0.000021 증가 (5.37%)',
-    '기준 방식 $0.000391, 개선 방식 $0.000412',
+  await expect(change(page, '비용')).toHaveText(['$0.39 → $0.41', '$0.39에서 $0.41로', '5.4% 증가'])
+  await expect(costSummary(page).nth(1)).toHaveText('1,000건당 기준, $0.02 증가')
+  await expect(costFigure(page)).toHaveClass(/eval-summary__saved--increased/)
+  await expect(value(comparisonSummary(page), '비용').locator('.eval-summary__totals')).toHaveCount(
+    0,
+  )
+  await expect(change(page, '응답 시간')).toHaveText([
+    '8,000 ms → 11,200 ms',
+    '8,000 ms에서 11,200 ms로',
+    '40% 증가',
   ])
-  await expect(value(comparisonSummary(page), '생성 LLM 호출')).toHaveText('1회 증가')
-  await expect(value(comparisonSummary(page), '응답 시간')).toHaveText('40% 증가')
+  await expect(comparisonSummary(page)).not.toContainText('생성 LLM 호출')
   const optimized = card(page, OPTIMIZED)
-  await expect(costTotal(optimized)).toHaveText('$0.000412')
+  await expect(costTotal(optimized)).toHaveText('$0.41')
   await expect(optimized.locator('.eval-cost__name')).toHaveText([
     '답변 생성 gpt-4.1-mini',
     'FAQ 판정 gemini-decision-1',
@@ -337,14 +369,104 @@ test('음수 비교 수치는 증가로 보여준다', async ({ page }) => {
   ])
 })
 
-test('절감액과 절감률 가운데 하나라도 없으면 비교 불가로 보여준다', async ({ page }) => {
-  const comparison = { ...increasedDetail.comparison, costReductionPct: null }
-  await mockApi(page, { handlers: { [COMPARE]: reply({ ...increasedDetail, comparison }) } })
+test('절감액과 비율이 0이면 변동 없음으로 보여준다', async ({ page }) => {
+  const optimized = { ...faqDetail.optimized, latencyMs: 8000, cost: faqDetail.baseline.cost }
+  const comparison = {
+    ...faqDetail.comparison,
+    costSavedUsd: 0,
+    costReductionPct: 0,
+    latencyReductionPct: 0,
+  }
+  await mockApi(page, {
+    handlers: { [COMPARE]: reply({ ...faqDetail, optimized, comparison }) },
+  })
+  await open(page)
+  await run(page)
+  await expect(change(page, '비용')).toHaveText(['$0.39 → $0.39', '$0.39에서 $0.39로', '변동 없음'])
+  await expect(costSummary(page).nth(1)).toHaveText('1,000건당 기준')
+  await expect(costFigure(page)).not.toHaveClass(/eval-summary__saved--increased/)
+  await expect(change(page, '응답 시간')).toHaveText([
+    '8,000 ms → 8,000 ms',
+    '8,000 ms에서 8,000 ms로',
+    '변동 없음',
+  ])
+})
+
+test('1,000건 금액이 0.01달러 미만이면 미만으로 읽어 준다', async ({ page }) => {
+  const optimized = {
+    ...faqDetail.optimized,
+    cost: { ...faqDetail.optimized.cost, totalCostUsd: 0.000002 },
+  }
+  const comparison = {
+    ...faqDetail.comparison,
+    costSavedUsd: 0.000389,
+    costReductionPct: 99.48849104859335,
+  }
+  await mockApi(page, {
+    handlers: { [COMPARE]: reply({ ...faqDetail, optimized, comparison }) },
+  })
+  await open(page)
+  await run(page)
+  await expect(change(page, '비용')).toHaveText([
+    '$0.39 → $0.01 미만',
+    '$0.39에서 $0.01 미만으로',
+    '99.5% 절감',
+  ])
+  await expect(costSummary(page).nth(1)).toHaveText('1,000건당 기준, $0.39 절감')
+})
+
+for (const key of ['costSavedUsd', 'costReductionPct'] as const) {
+  test(`절감액과 절감률 가운데 ${key}만 없어도 비교 불가로 보여준다`, async ({ page }) => {
+    const comparison = { ...increasedDetail.comparison, [key]: null }
+    await mockApi(page, { handlers: { [COMPARE]: reply({ ...increasedDetail, comparison }) } })
+    await open(page)
+    await run(page)
+    await expect(costSummary(page)).toHaveText([
+      '비교 불가',
+      '1,000건당 금액: 기준 방식 $0.39, 개선 방식 $0.41',
+    ])
+    await expect(value(comparisonSummary(page), '비용')).not.toContainText(/→|%/)
+  })
+}
+
+test('한쪽 총비용만 없으면 비교 값이 와도 비교 불가로 보여준다', async ({ page }) => {
+  // 서버 규칙을 어긴 응답이다. 금액 없이 절감률만 보이지 않아야 한다.
+  const optimized = {
+    ...increasedDetail.optimized,
+    cost: { ...increasedDetail.optimized.cost, totalCostUsd: null },
+  }
+  await mockApi(page, {
+    handlers: { [COMPARE]: reply({ ...increasedDetail, optimized }) },
+  })
   await open(page)
   await run(page)
   await expect(costSummary(page)).toHaveText([
     '비교 불가',
-    '기준 방식 $0.000391, 개선 방식 $0.000412',
+    '1,000건당 금액: 기준 방식 $0.39, 개선 방식 —',
+  ])
+  await expect(value(comparisonSummary(page), '비용')).not.toContainText(/→|%/)
+})
+
+test('한쪽 응답 시간이 없으면 비율이 와도 응답 시간은 비교 불가로 보여준다', async ({ page }) => {
+  const optimized = { ...faqDetail.optimized, latencyMs: null }
+  await mockApi(page, { handlers: { [COMPARE]: reply({ ...faqDetail, optimized }) } })
+  await open(page)
+  await run(page)
+  await expect(value(comparisonSummary(page), '응답 시간')).toHaveText('비교 불가')
+})
+
+test('반올림하면 0이 되는 응답 시간 비율은 0.1% 미만으로 보여준다', async ({ page }) => {
+  const optimized = { ...c01Detail.optimized, latencyMs: 10165 }
+  const comparison = { ...c01Detail.comparison, latencyReductionPct: 0.03 }
+  await mockApi(page, {
+    handlers: { [COMPARE]: reply({ ...c01Detail, optimized, comparison }) },
+  })
+  await open(page)
+  await run(page)
+  await expect(change(page, '응답 시간')).toHaveText([
+    '10,168 ms → 10,165 ms',
+    '10,168 ms에서 10,165 ms로',
+    '0.1% 미만 단축',
   ])
 })
 
@@ -355,18 +477,18 @@ test('비용을 계산하지 못한 모델이 있으면 비교 불가와 모델�
   await expect(costSummary(page)).toHaveText([
     '비교 불가',
     '비용을 계산하지 못한 모델이 있어 절감액을 비교하지 않습니다.',
-    '기준 방식 $0.000391, 개선 방식 $0.000002 (일부만 반영)',
+    '1,000건당 금액: 기준 방식 $0.39, 개선 방식 $0.01 미만 (일부만 반영)',
   ])
-  await expect(value(comparisonSummary(page), '비용')).not.toContainText(/\d (절감|증가)|%/)
+  await expect(value(comparisonSummary(page), '비용')).not.toContainText(/→|\d (절감|증가)|%/)
   const baseline = card(page, BASELINE)
-  await expect(costTotal(baseline)).toHaveText('$0.000391')
+  await expect(costTotal(baseline)).toHaveText('$0.39')
   await expect(costRow(baseline, '답변 생성')).toHaveText([
     '답변 생성 gpt-4.1-mini',
-    '$0.000391',
+    '$0.39',
     '입력 1,800, 출력 200 토큰',
   ])
   const optimized = card(page, OPTIMIZED)
-  await expect(costTotal(optimized)).toHaveText('$0.000002')
+  await expect(costTotal(optimized)).toHaveText('$0.01 미만')
   await expect(costRow(optimized, 'FAQ 판정')).toHaveText([
     'FAQ 판정 gemini-decision-1',
     '비용 미산정',
@@ -374,7 +496,7 @@ test('비용을 계산하지 못한 모델이 있으면 비교 불가와 모델�
   ])
   await expect(costRow(optimized, 'FAQ 검색 임베딩')).toHaveText([
     'FAQ 검색 임베딩 text-embedding-3-small',
-    '$0.000002',
+    '$0.01 미만',
     '입력 24, 출력 0 토큰',
   ])
   const notice = '비용을 계산하지 못한 모델이 있어 총합은 일부만 반영한 값입니다.'
@@ -395,8 +517,9 @@ test('계산하지 못한 모델이 있으면 비교 값이 와도 비교 불가
   await expect(costSummary(page)).toHaveText([
     '비교 불가',
     '비용을 계산하지 못한 모델이 있어 절감액을 비교하지 않습니다.',
-    '기준 방식 $0.000391, 개선 방식 $0.000002 (일부만 반영)',
+    '1,000건당 금액: 기준 방식 $0.39, 개선 방식 $0.01 미만 (일부만 반영)',
   ])
+  await expect(value(comparisonSummary(page), '비용')).not.toContainText(/→|%/)
 })
 
 test('comparison이 없는 응답도 비교 불가로 보여주고 두 카드를 유지한다', async ({ page }) => {
@@ -405,11 +528,13 @@ test('comparison이 없는 응답도 비교 불가로 보여주고 두 카드를
   await run(page)
   await expect(costSummary(page)).toHaveText([
     '비교 불가',
-    '기준 방식 $0.000391, 개선 방식 $0.000021',
+    '1,000건당 금액: 기준 방식 $0.39, 개선 방식 $0.02',
   ])
-  await expect(comparisonSummary(page).locator('dt')).toHaveText(['비용'])
-  await expect(costTotal(card(page, BASELINE))).toHaveText('$0.000391')
-  await expect(costTotal(card(page, OPTIMIZED))).toHaveText('$0.000021')
+  await expect(comparisonSummary(page).locator('dt')).toHaveText(['비용', '응답 시간'])
+  await expect(value(comparisonSummary(page), '응답 시간')).toHaveText('비교 불가')
+  await expect(comparisonSummary(page).locator('dl')).not.toContainText(/→|%/)
+  await expect(costTotal(card(page, BASELINE))).toHaveText('$0.39')
+  await expect(costTotal(card(page, OPTIMIZED))).toHaveText('$0.02')
 })
 
 test('모델 행이 없는 쪽에는 모델별 내역이 없다고 안내한다', async ({ page }) => {
@@ -429,7 +554,13 @@ test('cost 키가 없는 응답은 비용 정보 없음으로 보여주고 생�
   await open(page)
   await run(page)
   await expect(costSummary(page)).toHaveText(['비용 정보 없음'])
-  await expect(value(comparisonSummary(page), '생성 LLM 호출')).toHaveText('2회 감소')
+  await expect(page.getByText(/1,000건으로 환산한 값/)).toHaveCount(0)
+  await expect(change(page, '응답 시간')).toHaveText([
+    '8,000 ms → 1,200 ms',
+    '8,000 ms에서 1,200 ms로',
+    '85% 단축',
+  ])
+  await expect(comparisonSummary(page)).not.toContainText('생성 LLM 호출')
   for (const [name, tokens] of [
     [BASELINE, '생성 LLM 토큰 2,000 (입력 1,800, 출력 200)'],
     [OPTIMIZED, '생성 LLM 토큰 0 (입력 0, 출력 0)'],
@@ -499,12 +630,17 @@ async function openSpecHistory(page: Page) {
 test('A01 이력 상세는 FAQ 채택과 감소, 단축 수치를 보여준다', async ({ page }) => {
   await openSpecHistory(page)
   await historyTable(page).getByRole('button', { name: a01Detail.content, exact: true }).click()
-  await expect(costSummary(page)).toHaveText([
-    '$0.000833 절감 (94.47%)',
-    '기준 방식 $0.000882, 개선 방식 $0.000049',
+  await expect(change(page, '비용')).toHaveText([
+    '$0.88 → $0.05',
+    '$0.88에서 $0.05로',
+    '94.5% 절감',
   ])
-  await expect(value(comparisonSummary(page), '생성 LLM 호출')).toHaveText('2회 감소')
-  await expect(value(comparisonSummary(page), '응답 시간')).toHaveText('71.09% 단축')
+  await expect(costSummary(page).nth(1)).toHaveText('1,000건당 기준, $0.83 절감')
+  await expect(change(page, '응답 시간')).toHaveText([
+    '4,923 ms → 1,423 ms',
+    '4,923 ms에서 1,423 ms로',
+    '71.1% 단축',
+  ])
   await expect(value(card(page, BASELINE), '응답 경로')).toHaveText('LLM')
   const optimized = card(page, OPTIMIZED)
   await expect(value(optimized, '응답 경로')).toHaveText('FAQ')
@@ -513,12 +649,12 @@ test('A01 이력 상세는 FAQ 채택과 감소, 단축 수치를 보여준다',
   await expect(value(optimized, '판정 점수')).toHaveText('0.9469')
   await expect(costRow(optimized, 'FAQ 판정')).toHaveText([
     'FAQ 판정 gemini-decision-1',
-    '$0.000048',
+    '$0.05',
     '480 토큰',
   ])
   await expect(costRow(optimized, 'FAQ 검색 임베딩')).toHaveText([
     'FAQ 검색 임베딩 text-embedding-3-small',
-    '$0.000001',
+    '$0.01 미만',
     '입력 38, 출력 0 토큰',
   ])
 })
@@ -526,12 +662,13 @@ test('A01 이력 상세는 FAQ 채택과 감소, 단축 수치를 보여준다',
 test('C01 이력 상세는 후보 없는 탈락과 늘어난 응답 시간을 보여준다', async ({ page }) => {
   await openSpecHistory(page)
   await historyTable(page).getByRole('button', { name: c01Detail.content, exact: true }).click()
-  await expect(costSummary(page)).toHaveText([
-    '$0.000080 절감 (3.83%)',
-    '기준 방식 $0.002088, 개선 방식 $0.002008',
+  await expect(change(page, '비용')).toHaveText(['$2.09 → $2.01', '$2.09에서 $2.01로', '3.8% 절감'])
+  await expect(costSummary(page).nth(1)).toHaveText('1,000건당 기준, $0.08 절감')
+  await expect(change(page, '응답 시간')).toHaveText([
+    '10,168 ms → 11,570 ms',
+    '10,168 ms에서 11,570 ms로',
+    '13.8% 증가',
   ])
-  await expect(value(comparisonSummary(page), '생성 LLM 호출')).toHaveText('0회')
-  await expect(value(comparisonSummary(page), '응답 시간')).toHaveText('13.79% 증가')
   const optimized = card(page, OPTIMIZED)
   await expect(value(optimized, '응답 경로')).toHaveText('LLM')
   await expect(value(optimized, '판정')).toHaveText('탈락')
@@ -542,12 +679,12 @@ test('C01 이력 상세는 후보 없는 탈락과 늘어난 응답 시간을 �
   await expect(costRow(optimized, 'FAQ 판정')).toHaveCount(0)
   await expect(costRow(optimized, '답변 생성')).toHaveText([
     '답변 생성 gpt-4.1-mini',
-    '$0.002007',
+    '$2.01',
     '입력 3,805, 출력 303 토큰',
   ])
   await expect(costRow(optimized, 'FAQ 검색 임베딩')).toHaveText([
     'FAQ 검색 임베딩 text-embedding-3-small',
-    '$0.000001',
+    '$0.01 미만',
     '입력 38, 출력 0 토큰',
   ])
   await expect(
@@ -825,6 +962,9 @@ test('375px 폭에서 긴 내용이 있어도 가로로 넘치지 않는다', as
   ])
   await expect(costSummary(page).first()).toBeVisible()
   expect(
+    await comparisonSummary(page).evaluate((element) => element.scrollWidth <= element.clientWidth),
+  ).toBe(true)
+  expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
     ),
@@ -962,7 +1102,7 @@ test('개발 미리보기는 백엔드 호출 없이 시나리오 결과를 보�
 test('개발 미리보기는 비용 시나리오를 구분해 보여준다', async ({ page }) => {
   for (const [scenario, expected] of [
     ['nocost', '비용 정보 없음'],
-    ['costup', '$0.000021 증가'],
+    ['costup', '$0.39 → $0.41'],
     ['unpriced', '비교 불가'],
   ] as const) {
     await page.goto(`/dev/admin/evaluations?scenario=${scenario}`)
@@ -971,4 +1111,21 @@ test('개발 미리보기는 비용 시나리오를 구분해 보여준다', asy
     await runButton(page).click()
     await expect(value(comparisonSummary(page), '비용')).toContainText(expected)
   }
+})
+
+test('375px 폭에서 금액이 커도 비교 요약이 넘치지 않는다', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await mockApi(page, { handlers: { [COMPARE]: reply(largeCostDetail) } })
+  await open(page)
+  await run(page)
+  await expect(costSummary(page).first()).toContainText('$1,234.50 → $987.65')
+  await expect(costSummary(page).first()).toContainText('20% 절감')
+  expect(
+    await comparisonSummary(page).evaluate((element) => element.scrollWidth <= element.clientWidth),
+  ).toBe(true)
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    ),
+  ).toBe(true)
 })

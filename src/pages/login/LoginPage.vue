@@ -151,7 +151,7 @@ async function handleSubmit() {
     </form>
 
     <p class="login-signup">
-      질풍노도가 처음이신가요?
+      질풍노동이 처음이신가요?
       <RouterLink :to="{ name: 'signup' }">회원가입</RouterLink>
     </p>
   </AuthLayout>

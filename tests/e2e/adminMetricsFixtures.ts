@@ -84,7 +84,7 @@ export const runningRow = {
   errorCode: null,
 }
 
-const failedRow = {
+export const failedRow = {
   requestId: '7d1f0000-0000-4000-8000-000000000004',
   responseType: 'LLM',
   status: 'FAILED',
@@ -100,7 +100,7 @@ const failedRow = {
   errorCode: 'AI_UNAVAILABLE',
 }
 
-const twoCallRow = {
+export const twoCallRow = {
   requestId: '7d1f0000-0000-4000-8000-000000000005',
   responseType: 'LLM',
   status: 'SUCCESS',
@@ -119,6 +119,53 @@ const twoCallRow = {
   latencyMs: 2400,
   createdAt: '2026-12-18T02:00:00Z',
   errorCode: null,
+}
+
+// 검색과 판정에 닿기 전에 끝난 요청은 응답 유형과 그 값들이 null이다.
+export const unroutedRow = {
+  requestId: '7d1f0000-0000-4000-8000-000000000006',
+  responseType: null,
+  status: 'FAILED',
+  faqSimilarity: null,
+  jevResult: null,
+  llmCallCount: 0,
+  inputTokens: null,
+  outputTokens: null,
+  embeddingTokens: null,
+  modelUsage: { calls: [] },
+  latencyMs: 350,
+  createdAt: '2026-12-17T02:00:00Z',
+  errorCode: 'AI_UNAVAILABLE',
+}
+
+// 아래 셋은 FAQ 검색은 했지만 검색 관련 값 일부가 비어 있는 끝난 요청이다.
+export const undeterminedRow = {
+  ...llmRow,
+  requestId: '7d1f0000-0000-4000-8000-000000000007',
+  faqSimilarity: null,
+  jevResult: 'UNDETERMINED',
+}
+
+export const unjudgedRow = {
+  ...llmRow,
+  requestId: '7d1f0000-0000-4000-8000-000000000008',
+  faqSimilarity: null,
+  jevResult: null,
+}
+
+export const unmeasuredEmbeddingRow = {
+  ...faqRow,
+  requestId: '7d1f0000-0000-4000-8000-000000000009',
+  embeddingTokens: null,
+}
+
+// 모델은 불렀지만 사용량을 보고받지 못한 끝난 요청이다.
+export const unreportedRow = {
+  ...llmRow,
+  requestId: '7d1f0000-0000-4000-8000-000000000010',
+  inputTokens: null,
+  outputTokens: null,
+  modelUsage: null,
 }
 
 // 커서는 {"createdAt","requestId"} JSON을 패딩 없는 Base64URL로 인코딩한 값이다.
