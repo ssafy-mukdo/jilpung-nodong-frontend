@@ -22,6 +22,11 @@ interface AuthRequestConfig extends InternalAxiosRequestConfig {
   authRetried?: boolean
 }
 
+// Only a refused cookie (401) or origin (403) ends the session; outages keep it for a later retry.
+function isRefreshRejected(error: unknown) {
+  return isAxiosError(error) && [401, 403].includes(error.response?.status ?? 0)
+}
+
 export const useAuthStore = defineStore('auth', () => {
   const member = ref<MemberResponse | null>(null)
   const initialized = ref(false)
@@ -149,7 +154,7 @@ export const useAuthStore = defineStore('auth', () => {
       assertCurrentSession(previous.session)
       return await getRequestAuth()
     } catch (error) {
-      expireSession(previous.session)
+      if (isRefreshRejected(error)) expireSession(previous.session)
       throw error
     }
   }
@@ -235,8 +240,8 @@ export const useAuthStore = defineStore('auth', () => {
         // A late 401 may refer to a token already replaced by another request.
         if (config.authTokenVersion === tokenVersion) await refresh()
         assertCurrentSession(requestSession)
-      } catch {
-        expireSession(requestSession)
+      } catch (failure) {
+        if (isRefreshRejected(failure)) expireSession(requestSession)
         throw error
       }
 

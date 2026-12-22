@@ -78,6 +78,65 @@ test('실패한 로그인을 알리고 응답 대기 중 중복 제출을 막는
   expect(requests).toBe(1)
 })
 
+test('API 401 뒤 재발급이 500이면 로그인 화면으로 보내지 않고 다시 시도할 수 있다', async ({
+  page,
+}) => {
+  let refreshes = 0
+  await page.route('**/api/v1/auth/refresh', async (route) => {
+    refreshes++
+    if (refreshes === 2) {
+      await route.fulfill({
+        status: 500,
+        json: { success: false, errorCode: 'INTERNAL_SERVER_ERROR' },
+      })
+      return
+    }
+    await route.fulfill(tokenResponse(`access-${refreshes}`, 'refresh'))
+  })
+  await page.route('**/api/v1/members/me', (route) =>
+    route.fulfill({
+      json: {
+        success: true,
+        message: 'success',
+        data: { memberId: 1, email, nickname, memberRole: 'USER' },
+      },
+    }),
+  )
+  await page.route('**/api/v1/chat-rooms?*', async (route) => {
+    // The first access token is treated as expired.
+    if ((await route.request().headerValue('authorization')) === 'Bearer access-1') {
+      await route.fulfill({ status: 401, json: { success: false, errorCode: 'UNAUTHORIZED' } })
+      return
+    }
+    const room = {
+      roomId: 1,
+      title: '퇴직금 지급 문의',
+      createdAt: '2026-12-20T04:00:00Z',
+      updatedAt: '2026-12-20T04:00:00Z',
+    }
+    await route.fulfill({
+      json: {
+        success: true,
+        message: 'success',
+        data: { content: [room], page: 0, size: 20, totalElements: 1, totalPages: 1 },
+      },
+    })
+  })
+
+  await page.goto('/chat')
+  await expect(
+    page.getByRole('alert').filter({ hasText: '채팅방 목록을 불러오지 못했습니다' }),
+  ).toBeVisible()
+  expect(refreshes).toBe(2)
+  await expect(page).toHaveURL(/\/chat$/)
+  await expect(page.getByText(nickname)).toBeVisible()
+
+  await page.getByRole('button', { name: '다시 시도' }).click()
+  await expect(page.getByRole('link', { name: '퇴직금 지급 문의' })).toBeVisible()
+  expect(refreshes).toBe(3)
+  await expect(page).toHaveURL(/\/chat$/)
+})
+
 test('로그인 세션을 복원하고 로그아웃 이후에는 보호 경로를 차단한다', async ({ page }) => {
   await page.route('**/api/v1/chat-rooms?*', (route) =>
     route.fulfill({
