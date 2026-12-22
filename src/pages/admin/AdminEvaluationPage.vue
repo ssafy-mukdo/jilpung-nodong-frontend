@@ -16,17 +16,21 @@ import {
 } from '@/types/adminEvaluation'
 import { useAdminEvaluation } from './composables/useAdminEvaluation'
 import {
+  costRoleLabel,
   decisionLabel,
   errorCodeLabel,
   evaluationStatusLabel,
   formatCallsSaved,
+  formatCostSaved,
   formatCount,
   formatGenerationTokens,
   formatKstDateTime,
   formatLatency,
+  formatModelTokens,
   formatReductionPct,
   formatScore,
   formatSimilarity,
+  formatUsd,
   responseTypeLabel,
   sourceTypeLabel,
 } from './data/evaluationFormat'
@@ -150,12 +154,35 @@ const summaryRows = computed(() => {
   if (!comparison) return []
   return [
     ['생성 LLM 호출', formatCallsSaved(comparison.llmCallsSaved)],
-    [
-      '생성 LLM 토큰 (참고)',
-      formatReductionPct(comparison.llmTokenReductionPct, { down: '감소', up: '증가' }),
-    ],
     ['응답 시간', formatReductionPct(comparison.latencyReductionPct, { down: '단축', up: '증가' })],
   ]
+})
+// 일부 모델을 빼고 더한 총합에는 그 사실을 붙인다.
+const summaryTotal = ({ cost }: EvaluationResult) =>
+  cost?.hasUnpricedModel && cost.totalCostUsd != null
+    ? `${formatUsd(cost.totalCostUsd)} (일부만 반영)`
+    : formatUsd(cost?.totalCostUsd)
+// 절감액과 절감률은 서버가 계산한 값만 쓰고 다시 계산하지 않는다.
+const costSummary = computed(() => {
+  if (!detail.value) return null
+  const { baseline, optimized, comparison } = detail.value
+  const saved = comparison?.costSavedUsd
+  const rate = comparison?.costReductionPct
+  const noCost = baseline.cost == null && optimized.cost == null
+  const unpriced = Boolean(baseline.cost?.hasUnpricedModel || optimized.cost?.hasUnpricedModel)
+  // 계산하지 못한 모델이 있으면 비교 값이 와도 절감률이 부풀려질 수 있어 비교하지 않는다.
+  const comparable = !unpriced && saved != null && rate != null
+  return {
+    // 빈 문자열이면 비용 정보가 아예 없는 응답이다.
+    figure: comparable ? formatCostSaved(saved) : noCost ? '' : '비교 불가',
+    // 절감과 증가는 금액에만 붙이고 비율은 절대값만 보인다.
+    rate: comparable ? `(${formatReductionPct(rate, { down: '', up: '' }).trim()})` : '',
+    increased: comparable && saved < 0,
+    totals: noCost
+      ? ''
+      : `기준 방식 ${summaryTotal(baseline)}, 개선 방식 ${summaryTotal(optimized)}`,
+    unpriced,
+  }
 })
 const cards = computed(() =>
   detail.value
@@ -168,18 +195,18 @@ const cards = computed(() =>
 const metricRows = (result: EvaluationResult) => [
   ['응답 시간', formatLatency(result.latencyMs)],
   ['생성 LLM 호출 수', formatCount(result.llmCallCount)],
-  ['생성 LLM 토큰', formatGenerationTokens(result.inputTokens, result.outputTokens)],
-  ['입력 토큰', formatCount(result.inputTokens)],
-  ['출력 토큰', formatCount(result.outputTokens)],
 ]
+// 비용을 주기 전 서버의 응답은 생성 LLM 토큰만 한 줄로 남긴다.
+const legacyTokens = ({ inputTokens, outputTokens }: EvaluationResult) =>
+  inputTokens == null || outputTokens == null
+    ? ''
+    : `생성 LLM 토큰 ${formatGenerationTokens(inputTokens, outputTokens)} (입력 ${formatCount(inputTokens)}, 출력 ${formatCount(outputTokens)})`
 const faqRows = (faq: EvaluationFaq) => [
   ['검색 1위 유사도', formatSimilarity(faq.topSimilarity)],
   ['선택 FAQ', faq.selectedFaqId == null ? '—' : `#${faq.selectedFaqId}`],
   ['판정', decisionLabel(faq.decisionStatus)],
   ['판정 점수', formatScore(faq.decisionScore)],
   ['FAQ 판정 호출 수', formatCount(faq.decisionCalls)],
-  ['FAQ 판정 토큰', formatCount(faq.decisionTokens)],
-  ['FAQ 검색 임베딩 토큰', formatCount(faq.embeddingTokens)],
 ]
 // 값이 없는 항목은 줄에서 빼고, FAQ 출처처럼 둘 다 없으면 줄을 만들지 않는다.
 const sourceMeta = ({ docNo, answeredAt }: EvaluationSource) =>
@@ -350,15 +377,35 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
           <section class="eval-summary" aria-labelledby="eval-summary-heading">
             <h3 id="eval-summary-heading">비교 요약</h3>
             <dl>
+              <div v-if="costSummary" class="eval-summary__cost">
+                <dt>비용</dt>
+                <dd>
+                  <p
+                    v-if="costSummary.figure"
+                    class="eval-summary__saved"
+                    :class="{ 'eval-summary__saved--increased': costSummary.increased }"
+                  >
+                    {{ costSummary.figure }}
+                    <span v-if="costSummary.rate">{{ costSummary.rate }}</span>
+                  </p>
+                  <p v-else>비용 정보 없음</p>
+                  <p v-if="costSummary.unpriced" class="eval-hint">
+                    비용을 계산하지 못한 모델이 있어 절감액을 비교하지 않습니다.
+                  </p>
+                  <p v-if="costSummary.totals" class="eval-summary__totals">
+                    {{ costSummary.totals }}
+                  </p>
+                </dd>
+              </div>
               <div v-for="[label, value] in summaryRows" :key="label">
                 <dt>{{ label }}</dt>
                 <dd>{{ value }}</dd>
               </div>
             </dl>
             <p class="eval-hint">
-              생성 LLM이 보고한 토큰을 기준으로 계산한 참고값입니다. FAQ 검색과 판정, MCP 내부 검색
-              비용은 포함하지 않으며 실제 청구 금액과 다를 수 있습니다. 판정 토큰과 임베딩 토큰은
-              개선 방식 카드에 따로 표시합니다.
+              비용은 모델의 공식 정가와 측정된 토큰으로 계산한 추정값이며 실제 청구 금액과 다를 수
+              있습니다. 자료 검색 도구가 쓰는 임베딩 비용은 양쪽 모두 포함하지 않습니다. 모델명과
+              단가는 조회 시점의 설정을 따르므로 지난 이력은 실행 당시와 다를 수 있습니다.
             </p>
           </section>
           <div class="eval-cards">
@@ -405,6 +452,39 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
                 </li>
               </ul>
               <p v-else class="eval-hint">출처가 없습니다.</p>
+              <h4>비용</h4>
+              <template v-if="card.result.cost">
+                <p class="eval-hint">총합 비용</p>
+                <p class="eval-cost__total">{{ formatUsd(card.result.cost.totalCostUsd) }}</p>
+                <ul v-if="card.result.cost.models.length" class="eval-cost__models">
+                  <li v-for="row in card.result.cost.models" :key="`${row.role}-${row.model}`">
+                    <p class="eval-cost__name">
+                      {{ costRoleLabel(row.role) }}
+                      <span>{{ row.model }}</span>
+                    </p>
+                    <p class="eval-cost__amount">
+                      {{ row.costUsd == null ? '비용 미산정' : formatUsd(row.costUsd) }}
+                    </p>
+                    <p class="eval-hint">{{ formatModelTokens(row) }}</p>
+                  </li>
+                </ul>
+                <p v-if="card.result.cost.hasUnpricedModel" class="eval-hint">
+                  {{
+                    card.result.cost.totalCostUsd == null
+                      ? '비용을 계산하지 못한 모델이 있어 총합을 구하지 못했습니다.'
+                      : '비용을 계산하지 못한 모델이 있어 총합은 일부만 반영한 값입니다.'
+                  }}
+                </p>
+                <p v-if="!card.result.cost.models.length" class="eval-hint">
+                  모델별 내역이 없습니다.
+                </p>
+              </template>
+              <template v-else>
+                <p class="eval-hint">비용 정보 없음</p>
+                <p v-if="legacyTokens(card.result)" class="eval-hint">
+                  {{ legacyTokens(card.result) }}
+                </p>
+              </template>
               <h4>지표</h4>
               <dl class="eval-metrics">
                 <div v-for="[label, value] in metricRows(card.result)" :key="label">
@@ -728,7 +808,7 @@ textarea {
   background: var(--sidebar);
   dl {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-4);
     margin-block: var(--space-3);
   }
@@ -737,6 +817,30 @@ textarea {
     font-size: var(--type-title);
     font-weight: 700;
   }
+}
+.eval-summary__cost {
+  grid-column: 1 / -1;
+  dd {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .eval-hint {
+    font-weight: 400;
+  }
+}
+.eval-summary__saved {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-3);
+  font-size: var(--type-heading);
+  &--increased {
+    color: var(--danger);
+  }
+}
+.eval-summary__totals {
+  color: var(--text-secondary);
+  font-size: var(--type-label);
+  font-weight: 400;
 }
 .eval-cards {
   display: grid;
@@ -772,6 +876,37 @@ textarea {
   gap: var(--space-3);
   padding: 0;
   list-style: none;
+}
+.eval-cost__total {
+  color: var(--brand-navy);
+  font-size: var(--type-title);
+  font-weight: 700;
+}
+.eval-cost__models {
+  display: grid;
+  gap: var(--space-3);
+  padding: 0;
+  list-style: none;
+  li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-3);
+    font-size: var(--type-label);
+  }
+  .eval-hint {
+    grid-column: 1 / -1;
+  }
+}
+.eval-cost__name {
+  overflow-wrap: anywhere;
+  span {
+    margin-inline-start: var(--space-2);
+    color: var(--text-secondary);
+  }
+}
+.eval-cost__amount {
+  font-weight: 600;
+  text-align: end;
 }
 .eval-metrics {
   display: grid;

@@ -54,6 +54,9 @@ it.each<[AdminEvaluationScenario, string, string, string]>([
   ['partial', 'PARTIAL', 'SUCCESS', 'FAILED'],
   ['failed', 'FAILED', 'FAILED', 'FAILED'],
   ['unmeasured', 'SUCCESS', 'SUCCESS', 'SUCCESS'],
+  ['nocost', 'SUCCESS', 'SUCCESS', 'SUCCESS'],
+  ['costup', 'SUCCESS', 'SUCCESS', 'SUCCESS'],
+  ['unpriced', 'SUCCESS', 'SUCCESS', 'SUCCESS'],
   ['empty', 'SUCCESS', 'SUCCESS', 'SUCCESS'],
 ])('%s 시나리오의 비교 상태는 %s이다', async (scenario, status, baseline, optimized) => {
   const { provider } = createAdminEvaluationMock({ scenario, now, delayMs: 0 })
@@ -66,6 +69,82 @@ it.each<[AdminEvaluationScenario, string, string, string]>([
   for (const answer of [result.baseline.answer, result.optimized.answer]) {
     if (answer !== null) expect(answer.startsWith('[목업] ')).toBe(true)
   }
+})
+
+function compareIn(scenario: AdminEvaluationScenario) {
+  return run(createAdminEvaluationMock({ scenario, now, delayMs: 0 }).provider.compare(body))
+}
+
+// 부동소수점 오차를 없애려고 소수 여덟 자리 정수로 비교한다.
+const units = (value: number) => Math.round(value * 1e8)
+
+it.each<AdminEvaluationScenario>([
+  'faq',
+  'llm',
+  'partial',
+  'failed',
+  'unmeasured',
+  'costup',
+  'unpriced',
+])('%s 시나리오의 비용은 행 합계, 총합, 절감액, 절감률이 서로 맞는다', async (scenario) => {
+  const result = await compareIn(scenario)
+  for (const path of [result.baseline, result.optimized]) {
+    if (path.status === 'FAILED') {
+      expect(path.cost).toBeNull()
+      continue
+    }
+    const { models, totalCostUsd, hasUnpricedModel } = path.cost!
+    const priced = models.flatMap((row) => (row.costUsd == null ? [] : [units(row.costUsd)]))
+    expect(totalCostUsd == null ? null : units(totalCostUsd)).toBe(
+      priced.length ? priced.reduce((sum, value) => sum + value, 0) : null,
+    )
+    expect(hasUnpricedModel).toBe(priced.length < models.length)
+  }
+
+  const base = result.baseline.cost?.totalCostUsd
+  const optimized = result.optimized.cost?.totalCostUsd
+  const { costSavedUsd, costReductionPct } = result.comparison
+  // 어느 한쪽이라도 hasUnpricedModel이면 비교 값이 없어야 한다.
+  const unpriced = [result.baseline, result.optimized].some((path) => path.cost?.hasUnpricedModel)
+  if (!unpriced && base && optimized != null) {
+    expect(units(costSavedUsd!)).toBe(units(base) - units(optimized))
+    expect(costReductionPct).toBeCloseTo((costSavedUsd! / base) * 100, 8)
+  } else {
+    expect(costSavedUsd).toBeNull()
+    expect(costReductionPct).toBeNull()
+  }
+})
+
+it('경로마다 실제로 거친 역할만 모델 행으로 넣는다', async () => {
+  const roles = async (scenario: AdminEvaluationScenario) => {
+    const result = await compareIn(scenario)
+    return [result.baseline, result.optimized].map((path) => path.cost!.models.map((m) => m.role))
+  }
+  expect(await roles('faq')).toEqual([['ANSWER'], ['DECISION', 'EMBEDDING']])
+  expect(await roles('llm')).toEqual([['ANSWER'], ['ANSWER', 'DECISION', 'EMBEDDING']])
+})
+
+it('costup은 절감액이 음수이고 unpriced는 판정 행의 값이 없어 비교하지 않는다', async () => {
+  expect((await compareIn('costup')).comparison.costSavedUsd).toBeLessThan(0)
+
+  const { optimized, comparison } = await compareIn('unpriced')
+  expect(optimized.cost!.hasUnpricedModel).toBe(true)
+  expect(optimized.cost!.models[0]).toMatchObject({
+    role: 'DECISION',
+    inputTokens: null,
+    outputTokens: null,
+    totalTokens: null,
+    costUsd: null,
+  })
+  expect(comparison).toMatchObject({ costSavedUsd: null, costReductionPct: null })
+})
+
+it('nocost 시나리오의 응답에는 비용 키 자체가 없다', async () => {
+  const { baseline, optimized, comparison } = await compareIn('nocost')
+  expect('cost' in baseline).toBe(false)
+  expect('cost' in optimized).toBe(false)
+  expect('costSavedUsd' in comparison).toBe(false)
+  expect('costReductionPct' in comparison).toBe(false)
 })
 
 it('비교에 성공하면 새 이력이 맨 앞에 추가되고 이력 없음은 빈 페이지로 시작한다', async () => {
