@@ -10,10 +10,6 @@ import type { JevResult, MetricsResponseType } from '@/types/adminMetrics'
 const EMPTY = '—'
 const numberFormat = new Intl.NumberFormat('ko-KR')
 // Intl은 십진 표기 기준으로 반올림(HALF_UP)하고 지수 표기를 쓰지 않는다.
-const usdSmallFormat = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 6,
-  maximumFractionDigits: 6,
-})
 const usdFormat = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
@@ -55,31 +51,25 @@ export function formatReductionPct(
 ) {
   if (value == null) return EMPTY
   // 반올림하면 0이 되는 값에 증감 낱말이 붙지 않게 먼저 반올림한다.
-  const amount = Math.round(Math.abs(value) * 100) / 100
+  const amount = Math.round(Math.abs(value) * 10) / 10
   if (!amount) return '0%'
   return `${numberFormat.format(amount)}% ${value > 0 ? down : up}`
 }
 
-export function formatCallsSaved(value: number | null | undefined) {
-  if (value == null) return EMPTY
-  if (!value) return '0회'
-  return `${numberFormat.format(Math.abs(value))}회 ${value > 0 ? '감소' : '증가'}`
-}
-
-export function formatUsd(value: number | null | undefined) {
+// 요청 1건의 금액은 너무 작아 읽기 어려우므로 1,000건으로 환산해 보여준다.
+export function formatUsdPer1000(value: number | null | undefined) {
   if (value == null || !Number.isFinite(value)) return EMPTY
   if (!value) return '$0'
-  const small = usdSmallFormat.format(Math.abs(value))
-  if (small === '0.000000') return '$0.000001 미만'
-  // 반올림한 값이 1 이상이면 두 자리로 줄인다. 두 번 반올림하지 않게 원래 값을 쓴다.
-  const amount = small.startsWith('0.') ? small : usdFormat.format(Math.abs(value))
+  // 곱셈의 부동소수 오차가 반올림을 바꾸지 않게 유효 숫자 열두 자리로 맞춘다.
+  const amount = usdFormat.format(Number((Math.abs(value) * 1000).toPrecision(12)))
+  if (amount === '0.00') return '$0.01 미만'
   return `${value < 0 ? '-' : ''}$${amount}`
 }
 
 export function formatCostSaved(value: number | null | undefined) {
   if (value == null || !Number.isFinite(value)) return EMPTY
   if (!value) return '$0'
-  return `${formatUsd(Math.abs(value))} ${value > 0 ? '절감' : '증가'}`
+  return `${formatUsdPer1000(Math.abs(value))} ${value > 0 ? '절감' : '증가'}`
 }
 
 export function formatModelTokens({

@@ -20,7 +20,6 @@ import {
   decisionLabel,
   errorCodeLabel,
   evaluationStatusLabel,
-  formatCallsSaved,
   formatCostSaved,
   formatCount,
   formatGenerationTokens,
@@ -30,7 +29,7 @@ import {
   formatReductionPct,
   formatScore,
   formatSimilarity,
-  formatUsd,
+  formatUsdPer1000,
   responseTypeLabel,
   sourceTypeLabel,
 } from './data/evaluationFormat'
@@ -149,39 +148,69 @@ const contentDescribedBy = computed(() =>
     .filter(Boolean)
     .join(' '),
 )
-const summaryRows = computed(() => {
-  const comparison = detail.value?.comparison
-  if (!comparison) return []
-  return [
-    ['생성 LLM 호출', formatCallsSaved(comparison.llmCallsSaved)],
-    ['응답 시간', formatReductionPct(comparison.latencyReductionPct, { down: '단축', up: '증가' })],
-  ]
+// 화살표는 읽어 주는 방식이 제각각이라 보이는 글과 읽어 줄 글을 따로 만든다.
+// 좁은 화면에서는 화살표 뒤에서만 줄이 바뀌도록 각 값 안의 공백을 묶는다.
+const unbroken = (value: string) => value.replace(/ /g, '\u00a0')
+const arrowPair = (before: string, after: string) => ({
+  shown: `${unbroken(before)}\u00a0→ ${unbroken(after)}`,
+  spoken: `${before}에서 ${after}${after.endsWith('미만') ? '으로' : '로'}`,
 })
+const NO_CHANGE = '변동 없음'
+const changeLabel = (rate: number, words: { down: string; up: string }) => {
+  const label = formatReductionPct(rate, words)
+  return label === '0%' ? NO_CHANGE : label
+}
 // 일부 모델을 빼고 더한 총합에는 그 사실을 붙인다.
 const summaryTotal = ({ cost }: EvaluationResult) =>
   cost?.hasUnpricedModel && cost.totalCostUsd != null
-    ? `${formatUsd(cost.totalCostUsd)} (일부만 반영)`
-    : formatUsd(cost?.totalCostUsd)
+    ? `${formatUsdPer1000(cost.totalCostUsd)} (일부만 반영)`
+    : formatUsdPer1000(cost?.totalCostUsd)
 // 절감액과 절감률은 서버가 계산한 값만 쓰고 다시 계산하지 않는다.
 const costSummary = computed(() => {
   if (!detail.value) return null
   const { baseline, optimized, comparison } = detail.value
+  const before = baseline.cost?.totalCostUsd
+  const after = optimized.cost?.totalCostUsd
   const saved = comparison?.costSavedUsd
   const rate = comparison?.costReductionPct
   const noCost = baseline.cost == null && optimized.cost == null
   const unpriced = Boolean(baseline.cost?.hasUnpricedModel || optimized.cost?.hasUnpricedModel)
   // 계산하지 못한 모델이 있으면 비교 값이 와도 절감률이 부풀려질 수 있어 비교하지 않는다.
-  const comparable = !unpriced && saved != null && rate != null
+  if (unpriced || before == null || after == null || saved == null || rate == null) {
+    return {
+      change: null,
+      // 빈 문자열이면 비용 정보가 아예 없는 응답이다.
+      totals: noCost
+        ? ''
+        : `1,000건당 기준 방식 ${summaryTotal(baseline)}, 개선 방식 ${summaryTotal(optimized)}`,
+      unpriced,
+    }
+  }
+  const label = saved ? changeLabel(rate, { down: '절감', up: '증가' }) : NO_CHANGE
+  const unchanged = label === NO_CHANGE
   return {
-    // 빈 문자열이면 비용 정보가 아예 없는 응답이다.
-    figure: comparable ? formatCostSaved(saved) : noCost ? '' : '비교 불가',
-    // 절감과 증가는 금액에만 붙이고 비율은 절대값만 보인다.
-    rate: comparable ? `(${formatReductionPct(rate, { down: '', up: '' }).trim()})` : '',
-    increased: comparable && saved < 0,
-    totals: noCost
-      ? ''
-      : `기준 방식 ${summaryTotal(baseline)}, 개선 방식 ${summaryTotal(optimized)}`,
+    change: {
+      ...arrowPair(formatUsdPer1000(before), formatUsdPer1000(after)),
+      label,
+      increased: !unchanged && rate < 0,
+      note: unchanged ? '1,000건당 기준' : `1,000건당 기준, ${formatCostSaved(saved)}`,
+    },
+    totals: '',
     unpriced,
+  }
+})
+// 응답 시간은 양쪽 값과 서버가 계산한 비율이 모두 있을 때만 비교한다.
+const latencySummary = computed(() => {
+  if (!detail.value) return null
+  const { baseline, optimized, comparison } = detail.value
+  const rate = comparison?.latencyReductionPct
+  if (baseline.latencyMs == null || optimized.latencyMs == null || rate == null)
+    return { change: null }
+  return {
+    change: {
+      ...arrowPair(formatLatency(baseline.latencyMs), formatLatency(optimized.latencyMs)),
+      label: changeLabel(rate, { down: '단축', up: '증가' }),
+    },
   }
 })
 const cards = computed(() =>
@@ -377,17 +406,23 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
           <section class="eval-summary" aria-labelledby="eval-summary-heading">
             <h3 id="eval-summary-heading">비교 요약</h3>
             <dl>
-              <div v-if="costSummary" class="eval-summary__cost">
+              <div v-if="costSummary">
                 <dt>비용</dt>
-                <dd>
-                  <p
-                    v-if="costSummary.figure"
-                    class="eval-summary__saved"
-                    :class="{ 'eval-summary__saved--increased': costSummary.increased }"
-                  >
-                    {{ costSummary.figure }}
-                    <span v-if="costSummary.rate">{{ costSummary.rate }}</span>
-                  </p>
+                <dd class="eval-summary__cost">
+                  <template v-if="costSummary.change">
+                    <p
+                      class="eval-summary__saved"
+                      :class="{ 'eval-summary__saved--increased': costSummary.change.increased }"
+                    >
+                      <span class="eval-summary__chunk eval-summary__chunk--pair">
+                        <span aria-hidden="true">{{ costSummary.change.shown }}</span>
+                        <span class="admin-sr-only">{{ costSummary.change.spoken }}</span>
+                      </span>
+                      <span class="eval-summary__chunk">{{ costSummary.change.label }}</span>
+                    </p>
+                    <p class="eval-hint">{{ costSummary.change.note }}</p>
+                  </template>
+                  <p v-else-if="costSummary.totals" class="eval-summary__saved">비교 불가</p>
                   <p v-else>비용 정보 없음</p>
                   <p v-if="costSummary.unpriced" class="eval-hint">
                     비용을 계산하지 못한 모델이 있어 절감액을 비교하지 않습니다.
@@ -397,9 +432,18 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
                   </p>
                 </dd>
               </div>
-              <div v-for="[label, value] in summaryRows" :key="label">
-                <dt>{{ label }}</dt>
-                <dd>{{ value }}</dd>
+              <div v-if="latencySummary">
+                <dt>응답 시간</dt>
+                <dd>
+                  <p v-if="latencySummary.change" class="eval-summary__latency">
+                    <span class="eval-summary__chunk eval-summary__chunk--pair">
+                      <span aria-hidden="true">{{ latencySummary.change.shown }}</span>
+                      <span class="admin-sr-only">{{ latencySummary.change.spoken }}</span>
+                    </span>
+                    <span class="eval-summary__chunk">{{ latencySummary.change.label }}</span>
+                  </p>
+                  <p v-else>비교 불가</p>
+                </dd>
               </div>
             </dl>
             <p class="eval-hint">
@@ -407,6 +451,7 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
               있습니다. 자료 검색 도구가 쓰는 임베딩 비용은 양쪽 모두 포함하지 않습니다. 모델명과
               단가는 조회 시점의 설정을 따르므로 지난 이력은 실행 당시와 다를 수 있습니다.
             </p>
+            <p class="eval-hint">금액은 이번 실행 1건의 비용을 1,000건으로 환산한 값입니다.</p>
           </section>
           <div class="eval-cards">
             <article
@@ -454,8 +499,10 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
               <p v-else class="eval-hint">출처가 없습니다.</p>
               <h4>비용</h4>
               <template v-if="card.result.cost">
-                <p class="eval-hint">총합 비용</p>
-                <p class="eval-cost__total">{{ formatUsd(card.result.cost.totalCostUsd) }}</p>
+                <p class="eval-hint">1,000건당 비용</p>
+                <p class="eval-cost__total">
+                  {{ formatUsdPer1000(card.result.cost.totalCostUsd) }}
+                </p>
                 <ul v-if="card.result.cost.models.length" class="eval-cost__models">
                   <li v-for="row in card.result.cost.models" :key="`${row.role}-${row.model}`">
                     <p class="eval-cost__name">
@@ -463,7 +510,7 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
                       <span>{{ row.model }}</span>
                     </p>
                     <p class="eval-cost__amount">
-                      {{ row.costUsd == null ? '비용 미산정' : formatUsd(row.costUsd) }}
+                      {{ row.costUsd == null ? '비용 미산정' : formatUsdPer1000(row.costUsd) }}
                     </p>
                     <p class="eval-hint">{{ formatModelTokens(row) }}</p>
                   </li>
@@ -808,7 +855,6 @@ textarea {
   background: var(--sidebar);
   dl {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-4);
     margin-block: var(--space-3);
   }
@@ -819,22 +865,30 @@ textarea {
   }
 }
 .eval-summary__cost {
-  grid-column: 1 / -1;
-  dd {
-    display: grid;
-    gap: var(--space-2);
-  }
+  display: grid;
+  gap: var(--space-2);
   .eval-hint {
     font-weight: 400;
   }
 }
-.eval-summary__saved {
+.eval-summary__saved,
+.eval-summary__latency {
   display: flex;
   flex-wrap: wrap;
   column-gap: var(--space-3);
+}
+.eval-summary__saved {
   font-size: var(--type-heading);
   &--increased {
     color: var(--danger);
+  }
+}
+// 비율은 한 덩어리로 두고, 금액 쌍은 자리가 모자랄 때만 화살표 뒤에서 줄을 바꾼다.
+.eval-summary__chunk {
+  position: relative;
+  white-space: nowrap;
+  &--pair {
+    white-space: normal;
   }
 }
 .eval-summary__totals {
@@ -1028,8 +1082,7 @@ textarea {
   }
 }
 @media (max-width: 767px) {
-  .eval-cards,
-  .eval-summary dl {
+  .eval-cards {
     grid-template-columns: minmax(0, 1fr);
   }
 }
