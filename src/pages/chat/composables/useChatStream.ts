@@ -61,16 +61,17 @@ export function useChatStream(
   onScopeDispose(cancel)
 
   async function recover() {
-    if (sending.value || !activeId.value) return
+    const id = activeId.value
+    if (sending.value || !id) return
     const signal = controller.signal
     sending.value = true
-    await history.loadMessages()
+    const loaded = await history.refreshMessages()
     if (signal.aborted) return
     sending.value = false
-    needsRecovery.value = !!history.error.value
-    if (!needsRecovery.value) {
+    needsRecovery.value = !loaded
+    if (loaded) {
       optimistic.value = []
-      writeSubmission(activeId.value!, '')
+      writeSubmission(id, '')
       notice.value = '저장된 대화를 다시 확인했습니다. 이전 질문은 자동으로 다시 보내지 않습니다.'
     }
   }
@@ -169,10 +170,10 @@ export function useChatStream(
         ? '질문은 접수됐지만 답변을 완료하지 못했습니다. 저장된 대화를 확인합니다.'
         : '연결이 끊겨 질문 접수 여부를 확인합니다. 질문은 자동으로 다시 보내지 않습니다.'
       needsRecovery.value = true
-      await history.loadMessages()
+      const loaded = await history.refreshMessages()
       if (signal.aborted) return false
-      needsRecovery.value = !!history.error.value
-      if (!needsRecovery.value) {
+      needsRecovery.value = !loaded
+      if (loaded) {
         optimistic.value = []
         writeSubmission(activeId.value!, '')
       } else

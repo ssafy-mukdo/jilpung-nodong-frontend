@@ -5,6 +5,7 @@ import { streamChatMessage } from '@/api/chatStreamApi'
 import { listChatMessages } from '@/api/chatMessageApi'
 import { createChatRoom } from '@/api/chatRoomApi'
 import { useAuthStore } from '@/stores/authStore'
+import type { ChatMessageCursorPage } from '@/types/chatMessage'
 import { clearDrafts, readSubmission } from '../drafts'
 import { useChatStream } from './useChatStream'
 
@@ -21,6 +22,13 @@ const done = {
   sources: [{ type: 'LAW', id: 1, title: '근로기준법', docNo: null, answeredAt: null }],
 }
 const empty = { content: [], hasNext: false, nextCursor: null }
+function deferredPage() {
+  let resolve!: (page: ChatMessageCursorPage) => void
+  const promise = new Promise<ChatMessageCursorPage>((complete) => {
+    resolve = complete
+  })
+  return { promise, resolve }
+}
 function setup(id: number | undefined) {
   const room = ref(id)
   const created = vi.fn()
@@ -34,7 +42,7 @@ beforeEach(() => {
   clearDrafts()
   setActivePinia(createPinia())
   useAuthStore().member = { memberId: 1 } as never
-  vi.mocked(listChatMessages).mockResolvedValue(empty)
+  vi.mocked(listChatMessages).mockReset().mockResolvedValue(empty)
 })
 afterEach(() => scopes.splice(0).forEach((scope) => scope.stop()))
 
@@ -111,12 +119,85 @@ it('부분 응답 오류와 EOF는 자동 재전송하지 않고 GET 실패 동�
   vi.mocked(listChatMessages).mockRejectedValueOnce(new Error('offline'))
   expect(await state.submit('질문')).toBe(true)
   expect(state.needsRecovery.value).toBe(true)
+  expect(state.messages.value.at(-1)?.content).toBe('불완전 답변')
+  expect(readSubmission(1)).toBe('질문')
   expect(await state.submit('질문')).toBe(false)
   expect(streamChatMessage).toHaveBeenCalledTimes(1)
   await state.recover()
   expect(state.needsRecovery.value).toBe(false)
   expect(state.messages.value).toEqual([])
   expect(state.preservedQuestion.value).toBe('질문')
+  expect(readSubmission(1)).toBe('')
+})
+
+it.each([
+  { page: '이전 페이지', cursor: 'older' },
+  { page: '최신 페이지', cursor: undefined },
+])('$page 조회 중 스트림이 끊기면 새 최신 내역 요청으로 복구한다', async ({ cursor }) => {
+  const list = vi.mocked(listChatMessages)
+  list.mockResolvedValueOnce({ content: [], hasNext: true, nextCursor: 'older' })
+  const { state } = setup(1)
+  await state.history.loadMessages()
+  const inFlight = deferredPage()
+  list.mockReturnValueOnce(inFlight.promise)
+  const loading = cursor ? state.history.loadMore() : state.history.loadMessages()
+  const previousSignal = list.mock.calls[1]?.[3]
+  const latest = deferredPage()
+  list.mockReturnValueOnce(latest.promise)
+  vi.mocked(streamChatMessage).mockImplementation(async (_id, _content, options) => {
+    options.onEvent({ type: 'meta', data: { requestId: 'a', roomId: 1, userMessageId: 11 } })
+    throw new Error('EOF')
+  })
+
+  const sending = state.submit('질문')
+  await vi.waitFor(() => expect(state.needsRecovery.value).toBe(true))
+  expect(list.mock.calls.map((args) => args[1])).toEqual([undefined, cursor, undefined])
+  expect(previousSignal?.aborted).toBe(true)
+  inFlight.resolve(empty)
+  await loading
+  expect(state.needsRecovery.value).toBe(true)
+  expect(state.messages.value.map((item) => item.messageId)).toEqual([11, -2])
+  expect(readSubmission(1)).toBe('질문')
+
+  latest.resolve({
+    ...empty,
+    content: [
+      {
+        messageId: 11,
+        roomId: 1,
+        messageRole: 'USER',
+        content: '질문',
+        sources: [],
+        replyToMessageId: null,
+        createdAt: '2026-12-21T00:00:00Z',
+      },
+    ],
+  })
+  expect(await sending).toBe(true)
+  expect(state.messages.value.map((item) => item.messageId)).toEqual([11])
+  expect(state.needsRecovery.value).toBe(false)
+  expect(readSubmission(1)).toBe('')
+})
+
+it('복구 요청 중 방을 전환하면 이전 방의 응답을 무시하고 질문을 보존한다', async () => {
+  const list = vi.mocked(listChatMessages)
+  const { state, room } = setup(1)
+  await state.history.loadMessages()
+  const latest = deferredPage()
+  list.mockReturnValueOnce(latest.promise)
+  vi.mocked(streamChatMessage).mockRejectedValueOnce(new Error('EOF'))
+
+  const sending = state.submit('질문')
+  await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+  const recoverySignal = list.mock.calls[1]?.[3]
+  room.value = 2
+  await state.history.loadMessages()
+  expect(recoverySignal?.aborted).toBe(true)
+  latest.resolve(empty)
+  expect(await sending).toBe(false)
+  expect(state.needsRecovery.value).toBe(false)
+  expect(state.messages.value).toEqual([])
+  expect(readSubmission(1)).toBe('질문')
 })
 
 it.each(['session', 'unmount'])('%s은 진행 중 요청을 취소한다', async (kind) => {
