@@ -67,7 +67,7 @@ const dialogTitle = computed(() => {
   return '상담방을 삭제할까요?'
 })
 const headline = computed(() => {
-  if (!isRoomRoute.value) return '새 상담'
+  if (!isRoomRoute.value) return newConversation.value ? '새 상담' : '상담 내역'
   if (room.value && !loadingDetail.value && !detailError.value) return room.value.title
   return '상담방'
 })
@@ -112,7 +112,8 @@ watch(
 
 watch(
   [isRoomRoute, roomParam],
-  () => {
+  ([hasRoom]) => {
+    if (hasRoom) newConversation.value = false
     actionGeneration += 1
     showList.value = false
     dialogOpen.value = false

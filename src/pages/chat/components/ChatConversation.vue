@@ -22,6 +22,7 @@ const stream = useChatStream(
 const { history, messages, sending, notice, noticeIsError, needsRecovery, preservedQuestion } =
   stream
 const { isLoading, isLoadingMore, hasLoaded, hasMore, error, errorStatus } = history
+const showMessages = computed(() => hasLoaded.value || !props.roomId || messages.value.length > 0)
 const viewport = useTemplateRef<globalThis.HTMLElement>('viewport')
 const draft = ref(readDraft(props.roomId ?? 0))
 const openedSources = ref(new Set<number>())
@@ -153,7 +154,7 @@ function toggleSources(id: number) {
         <BaseSkeleton width="76%" height="100px" />
         <BaseSkeleton width="54%" height="60px" />
       </div>
-      <div v-else-if="!hasLoaded && error" class="conversation__state">
+      <div v-else-if="!showMessages && error" class="conversation__state">
         <h2 role="alert">{{ error }}</h2>
         <BaseButton
           v-if="errorStatus !== 403 && errorStatus !== 404"
@@ -163,7 +164,7 @@ function toggleSources(id: number) {
         >
         <RouterLink :to="{ name: 'chat' }">상담 목록으로</RouterLink>
       </div>
-      <template v-else-if="hasLoaded || !roomId">
+      <template v-else-if="showMessages">
         <div v-if="hasMore || error" class="conversation__older">
           <p v-if="error" role="alert">{{ error }}</p>
           <RouterLink v-if="errorStatus === 403 || errorStatus === 404" :to="{ name: 'chat' }"
@@ -173,8 +174,11 @@ function toggleSources(id: number) {
             v-else
             variant="secondary"
             :loading="isLoadingMore"
+            :disabled="sending && !hasLoaded"
             @click="loadOlder(Boolean(error))"
-            >{{ error ? '이전 메시지 다시 시도' : '이전 메시지 불러오기' }}</BaseButton
+            >{{
+              error ? (hasLoaded ? '이전 메시지 다시 시도' : '다시 시도') : '이전 메시지 불러오기'
+            }}</BaseButton
           >
         </div>
         <div v-if="messages.length === 0 && !sending" class="conversation__state">

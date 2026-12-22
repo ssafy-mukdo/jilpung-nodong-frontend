@@ -194,3 +194,15 @@ test('모바일의 긴 본문과 입력 초안이 화면 폭을 넘지 않는다
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await expect(page.getByRole('button', { name: '질문 전송' })).toBeEnabled()
 })
+
+test('모바일 새 상담에서 연 방을 읽지 못하면 상담 목록으로 돌아간다', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await mockChat(page, { status: 403 })
+  await page.goto('/chat')
+  await page.getByRole('button', { name: '상담 목록', exact: true }).click()
+  await page.getByRole('link', { name: '퇴직금 지급 시기 문의' }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.getByRole('link', { name: '상담 목록으로' }).click()
+  await expect(page).toHaveURL(/\/chat$/)
+  await expect(page.getByRole('navigation', { name: '상담 목록' })).toBeVisible()
+})

@@ -359,3 +359,35 @@ test('Shift Enter와 한국어 조합 중 Enter는 전송하지 않고 일반 En
     await mock.close()
   }
 })
+
+test('새 방의 첫 기록 조회가 실패해도 진행 중인 첫 답변을 표시한다', async ({ page }) => {
+  const mock = await mockStream(page)
+  try {
+    let failed = false
+    await page.route('**/api/v1/chat-rooms/100/messages?**', async (route) => {
+      if (failed) return route.fallback()
+      failed = true
+      await route.fulfill({ status: 500, json: { success: false, message: '기록 조회 실패' } })
+    })
+    await page.goto('/chat')
+    await page.getByRole('textbox', { name: '상담할 내용' }).fill(question)
+    await page.getByRole('button', { name: '질문 전송' }).click()
+    await expect(page).toHaveURL(/\/chat\/100$/)
+    await expect
+      .poll(() => posts(mock.requests))
+      .toEqual(['POST /api/v1/chat-rooms', 'POST /api/v1/chat-rooms/100/messages'])
+    const assistant = page.getByRole('article', { name: '질풍노도 답변' })
+    await expect(assistant).toContainText(partial.trim())
+    const retry = page.getByRole('button', { name: '다시 시도', exact: true })
+    await expect(retry).toBeDisabled()
+    mock.finish()
+    await expect(assistant).toContainText(remainder)
+    await retry.click()
+    await expect(assistant).toHaveCount(1)
+    await expect(assistant).toContainText(remainder)
+    await expect(page.getByRole('article', { name: '내 질문' })).toHaveCount(1)
+    expect(posts(mock.requests)).toHaveLength(2)
+  } finally {
+    await mock.close()
+  }
+})
