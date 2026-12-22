@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowLeft, BarChart3, ChevronDown, ChevronUp, Info, RefreshCw } from '@lucide/vue'
-import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import BrandSignature from '@/components/common/BrandSignature.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -100,6 +100,29 @@ function toggle(id: string | number) {
   else next.add(key)
   expanded.value = next
 }
+const requestsSection = useTemplateRef<globalThis.HTMLElement>('requestsSection')
+// 누른 버튼이 사라져 초점이 body로 빠지면 남은 버튼, 새로 붙은 첫 행, 표 순서로 옮긴다.
+function keepFocus(firstNewRow: number) {
+  if (globalThis.document.activeElement !== globalThis.document.body) return
+  const section = requestsSection.value
+  const target =
+    section?.querySelector<globalThis.HTMLElement>(
+      '.admin-feedback button, .admin-requests__footer button',
+    ) ??
+    section?.querySelectorAll<globalThis.HTMLElement>('.admin-expand')[firstNewRow] ??
+    section?.querySelector<globalThis.HTMLElement>('.admin-table-scroll')
+  target?.focus()
+}
+async function loadMoreRows() {
+  const count = requests.value.length
+  const loading = loadMore()
+  // 다시 시도 버튼은 누르자마자 사라지므로 불러오는 동안에도 한 번 확인한다.
+  await nextTick()
+  keepFocus(count)
+  await loading
+  await nextTick()
+  keepFocus(count)
+}
 </script>
 
 <template>
@@ -175,14 +198,16 @@ function toggle(id: string | number) {
         >
       </section>
 
+      <p class="admin-sr-only" role="status">
+        {{ loadingSummary ? '요약을 불러오는 중입니다.' : '' }}
+      </p>
       <section class="admin-summary" aria-labelledby="summary-heading" :aria-busy="loadingSummary">
         <div class="admin-section-heading">
           <h2 id="summary-heading">기간 요약</h2>
           <span>선택한 기간의 전체 요청 기준</span>
         </div>
-        <div v-if="loadingSummary" class="admin-summary__loading" role="status">
-          <span class="admin-sr-only">요약을 불러오는 중입니다.</span
-          ><BaseSkeleton v-for="index in 5" :key="index" height="90px" />
+        <div v-if="loadingSummary" class="admin-summary__loading">
+          <BaseSkeleton v-for="index in 5" :key="index" height="90px" />
         </div>
         <div v-else-if="summaryError" class="admin-feedback" role="alert">
           <p>{{ summaryError }}</p>
@@ -239,7 +264,7 @@ function toggle(id: string | number) {
         </template>
       </section>
 
-      <section class="admin-requests" aria-labelledby="requests-heading">
+      <section ref="requestsSection" class="admin-requests" aria-labelledby="requests-heading">
         <div class="admin-section-heading">
           <h2 id="requests-heading">요청 내역</h2>
           <span>최신 요청부터 표시 · 시각 KST</span>
@@ -319,7 +344,11 @@ function toggle(id: string | number) {
                           type="button"
                           :aria-label="`요청 ${request.requestId} 상세 보기`"
                           :aria-expanded="expanded.has(String(request.requestId))"
-                          :aria-controls="`request-${request.requestId}`"
+                          :aria-controls="
+                            expanded.has(String(request.requestId))
+                              ? `request-${request.requestId}`
+                              : undefined
+                          "
                           @click="toggle(request.requestId)"
                         >
                           <ChevronUp
@@ -405,28 +434,30 @@ function toggle(id: string | number) {
                 </tbody>
               </table>
             </div>
-            <div v-if="requestsError" class="admin-feedback" role="alert">
-              <p>{{ requestsError }}</p>
-              <BaseButton variant="secondary" @click="requests.length ? loadMore() : refresh()"
-                >목록 다시 시도</BaseButton
-              >
-            </div>
-            <div v-else-if="!requests.length" class="admin-feedback" role="status">
-              <h3>해당하는 요청이 없습니다</h3>
-              <p>조회 기간이나 목록 필터를 변경해 주세요.</p>
-            </div>
-            <div v-else class="admin-requests__footer">
-              <span>{{ number(requests.length) }}건 표시</span
-              ><BaseButton
-                v-if="hasMore"
-                variant="secondary"
-                :loading="loadingMore"
-                @click="loadMore"
-                >더 보기</BaseButton
-              ><span v-else>마지막 요청입니다.</span>
-            </div>
           </template>
         </div>
+        <template v-if="!loadingRequests">
+          <div v-if="requestsError" class="admin-feedback" role="alert">
+            <p>{{ requestsError }}</p>
+            <BaseButton variant="secondary" @click="requests.length ? loadMoreRows() : refresh()"
+              >목록 다시 시도</BaseButton
+            >
+          </div>
+          <div v-else-if="!requests.length" class="admin-feedback" role="status">
+            <h3>해당하는 요청이 없습니다</h3>
+            <p>조회 기간이나 목록 필터를 변경해 주세요.</p>
+          </div>
+          <div v-else class="admin-requests__footer">
+            <span>{{ number(requests.length) }}건 표시</span
+            ><BaseButton
+              v-if="hasMore"
+              variant="secondary"
+              :loading="loadingMore"
+              @click="loadMoreRows"
+              >더 보기</BaseButton
+            ><span v-else>마지막 요청입니다.</span>
+          </div>
+        </template>
         <p class="admin-hint admin-requests__note">
           N/A는 수집되지 않았거나 해당 없는 값입니다. 질문·답변 원문과 회원·상담방 정보는 제공하지
           않습니다.

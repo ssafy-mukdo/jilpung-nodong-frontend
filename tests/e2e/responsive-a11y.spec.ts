@@ -1,4 +1,14 @@
 import type { Page } from '@playwright/test'
+import {
+  details,
+  errorResponses,
+  faqRow,
+  llmRow,
+  mockMetrics,
+  mockSession,
+  runningRow,
+  summary,
+} from './adminMetricsFixtures'
 import { expect, test } from './fixtures'
 
 const success = (data: unknown) => ({ success: true, message: 'success', data })
@@ -303,4 +313,235 @@ test('모션 줄이기 설정에서는 전환, 애니메이션, 부드러운 스
   expect(motion.animationDelay).toBe(0)
   expect(motion.iterations).toBe('1')
   expect(motion.scroll).toBe('auto')
+})
+
+// Unbroken values from the server are the worst case for the admin table and its detail row.
+const longRow = {
+  ...llmRow,
+  requestId: 'a1b2c3d4'.repeat(20),
+  status: 'FAILED',
+  errorCode: 'UPSTREAM_MODEL_TIMEOUT_'.repeat(8),
+  inputTokens: 987654321,
+  outputTokens: 987654321,
+  latencyMs: 987654321,
+  modelUsage: {
+    calls: [
+      { model: 'experimentalmodel'.repeat(10), inputTokens: 987654321, outputTokens: 987654321 },
+    ],
+  },
+}
+const bigSummary = Object.fromEntries(Object.keys(summary).map((key) => [key, 987654321]))
+const page1 = { content: [llmRow], hasNext: true, nextCursor: 'second' }
+const lastPage = (content: object[]) => ({ content, hasNext: false, nextCursor: null })
+const busyAncestors = 'xpath=ancestor-or-self::*[@aria-busy]'
+
+test.describe('관리자 화면', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-21T03:00:00Z'))
+  })
+
+  for (const viewport of [desktop, mobile]) {
+    const size = `${viewport.width}x${viewport.height}`
+
+    test(`${size}에서 긴 값, 펼친 상세, 빈 목록, 오류에도 가로 스크롤이 없다`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await mockSession(page)
+      await mockMetrics(page, (kind, url, count) => {
+        if (kind === 'summary') return count === 1 ? { data: bigSummary } : { status: 500 }
+        const status = url.searchParams.get('status')
+        if (status === 'FAILED') return { status: 500 }
+        return { data: lastPage(status === 'CANCELLED' ? [] : [longRow]) }
+      })
+      await page.goto('/admin')
+      await expect(details(page)).toHaveCount(1)
+      await expectNoHorizontalScroll(page)
+
+      await details(page).click()
+      await expect(page.getByText(longRow.errorCode)).toBeVisible()
+      await expectNoHorizontalScroll(page)
+      // The summary cards hide overflow, so a clipped figure would not widen the document.
+      const clipped = await page
+        .locator('.admin-summary dd')
+        .evaluateAll((values) => values.filter((v) => v.scrollWidth > v.clientWidth).length)
+      expect(clipped).toBe(0)
+
+      const status = page.getByRole('combobox', { name: '상태', exact: true })
+      await status.selectOption('CANCELLED')
+      await expect(page.getByRole('heading', { name: '해당하는 요청이 없습니다' })).toBeVisible()
+      await expectNoHorizontalScroll(page)
+      await status.selectOption('FAILED')
+      await expect(page.getByRole('alert').filter({ hasText: '요청 목록' })).toBeVisible()
+      await page.getByRole('button', { name: '새로고침' }).click()
+      await expect(page.getByRole('alert').filter({ hasText: '요약 지표' })).toBeVisible()
+      await expectNoHorizontalScroll(page)
+    })
+
+    test(`${size}에서 관리자 화면의 탭 순서는 보이는 순서와 같다`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await mockSession(page)
+      await page.goto('/admin')
+      await expect(details(page)).toHaveCount(3)
+      await expect(page.getByRole('heading', { level: 1 })).toBeFocused()
+
+      const order: string[] = []
+      for (let step = 0; step < 40 && order.at(-1) !== '더 보기'; step++) {
+        await page.keyboard.press('Tab')
+        const name = await page.evaluate(() => {
+          const element = document.activeElement as HTMLInputElement
+          return (
+            element.getAttribute('aria-label') ??
+            element.labels?.[0]?.firstChild?.textContent?.trim() ??
+            element.textContent!.trim()
+          )
+        })
+        // A date input takes several tab stops, one per field.
+        if (name !== order.at(-1)) order.push(name)
+      }
+      expect(order).toEqual([
+        '새로고침',
+        '시작일',
+        '종료일',
+        '상태',
+        '응답 유형',
+        '요청 내역 표, 가로로 스크롤할 수 있습니다',
+        ...[llmRow, faqRow, runningRow].map((row) => `요청 ${row.requestId} 상세 보기`),
+        '더 보기',
+      ])
+    })
+  }
+
+  test('불러오는 동안 aria-busy를 알리고 로딩 안내는 그 바깥에 둔다', async ({ page }) => {
+    let respond!: () => void
+    const held = new Promise<void>((resolve) => (respond = resolve))
+    await mockSession(page)
+    await page.route('**/api/v1/admin/metrics/**', async (route) => {
+      const isSummary = new URL(route.request().url()).pathname.endsWith('/summary')
+      await held
+      await route.fulfill({ json: success(isSummary ? summary : lastPage([llmRow])) })
+    })
+    await page.goto('/admin')
+    const summaryRegion = page.getByRole('region', { name: '기간 요약', exact: true })
+    const list = page
+      .getByRole('region', { name: '요청 내역', exact: true })
+      .locator('div[aria-busy]')
+
+    await expect(summaryRegion).toHaveAttribute('aria-busy', 'true')
+    await expect(list).toHaveAttribute('aria-busy', 'true')
+    for (const text of ['요약을 불러오는 중입니다.', '요청 목록을 불러오는 중입니다.']) {
+      const status = page.getByRole('status').filter({ hasText: text })
+      await expect(status).toHaveCount(1)
+      await expect(status.locator(busyAncestors)).toHaveCount(0)
+    }
+    respond()
+    await expect(details(page)).toHaveCount(1)
+    await expect(summaryRegion).toHaveAttribute('aria-busy', 'false')
+    await expect(list).toHaveAttribute('aria-busy', 'false')
+  })
+
+  test('요청 목록의 빈 결과와 오류 안내는 aria-busy 컨테이너 바깥에 있다', async ({ page }) => {
+    await mockSession(page)
+    await page.route('**/api/v1/admin/metrics/requests?*', (route) =>
+      new URL(route.request().url()).searchParams.get('status')
+        ? route.fulfill({ status: 500, json: errorResponses[500] })
+        : route.fulfill({ json: success(lastPage([])) }),
+    )
+    await page.goto('/admin')
+    const empty = page.getByRole('status').filter({ hasText: '해당하는 요청이 없습니다' })
+    await expect(empty).toBeVisible()
+    await expect(empty.locator(busyAncestors)).toHaveCount(0)
+
+    await page.getByRole('combobox', { name: '상태', exact: true }).selectOption('FAILED')
+    const alert = page.getByRole('alert').filter({ hasText: '요청 목록' })
+    await expect(alert).toBeVisible()
+    await expect(alert.locator(busyAncestors)).toHaveCount(0)
+  })
+
+  test('행 펼치기 버튼은 펼친 상세 행만 aria-controls로 가리킨다', async ({ page }) => {
+    await mockSession(page)
+    await page.goto('/admin')
+    const toggle = details(page).first()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(toggle).not.toHaveAttribute('aria-controls')
+    await toggle.press('Enter')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(toggle).toHaveAttribute('aria-controls', `request-${llmRow.requestId}`)
+    await expect(page.locator(`#request-${llmRow.requestId}`)).toBeVisible()
+  })
+
+  test('더 보기는 버튼이 남으면 초점을 유지하고 마지막 쪽에서는 새 첫 행으로 옮긴다', async ({
+    page,
+  }) => {
+    await mockSession(page)
+    await mockMetrics(page, (kind, url) => {
+      if (kind === 'summary') return { data: summary }
+      const cursor = url.searchParams.get('cursor')
+      if (!cursor) return { data: page1 }
+      if (cursor === 'second') return { data: { ...page1, content: [faqRow], nextCursor: 'third' } }
+      return { data: lastPage([runningRow]) }
+    })
+    await page.goto('/admin')
+    const more = page.getByRole('button', { name: '더 보기', exact: true })
+
+    await more.press('Enter')
+    await expect(details(page)).toHaveCount(2)
+    await expect(more).toBeFocused()
+    await more.press('Enter')
+    await expect(details(page)).toHaveCount(3)
+    await expect(details(page).nth(2)).toBeFocused()
+  })
+
+  test('더 보기로 새 행 없이 끝나면 요청 표로 초점을 옮긴다', async ({ page }) => {
+    await mockSession(page)
+    await mockMetrics(page, (kind, url) => {
+      if (kind === 'summary') return { data: summary }
+      return { data: url.searchParams.has('cursor') ? lastPage([]) : page1 }
+    })
+    await page.goto('/admin')
+    await page.getByRole('button', { name: '더 보기', exact: true }).press('Enter')
+    await expect(page.getByText('마지막 요청입니다.')).toBeVisible()
+    await expect(page.getByRole('region', { name: /^요청 내역 표/ })).toBeFocused()
+  })
+
+  test('더 보기가 실패하면 다시 시도 버튼으로, 다시 시도하면 새 첫 행으로 초점을 옮긴다', async ({
+    page,
+  }) => {
+    let respond!: () => void
+    const held = new Promise<void>((resolve) => (respond = resolve))
+    let attempts = 0
+    await mockSession(page)
+    await page.route('**/api/v1/admin/metrics/requests?*', async (route) => {
+      if (!new URL(route.request().url()).searchParams.has('cursor'))
+        return route.fulfill({ json: success(page1) })
+      if (++attempts === 1) return route.abort('failed')
+      await held
+      await route.fulfill({ json: success(lastPage([faqRow])) })
+    })
+    await page.goto('/admin')
+    const more = page.getByRole('button', { name: '더 보기', exact: true })
+    const retry = page.getByRole('button', { name: '목록 다시 시도', exact: true })
+
+    await more.press('Enter')
+    await expect(retry).toBeFocused()
+    await retry.press('Enter')
+    await expect(more).toBeFocused()
+    respond()
+    await expect(details(page)).toHaveCount(2)
+    await expect(details(page).nth(1)).toBeFocused()
+  })
+
+  test('좁은 화면의 요청 표는 자체 영역 안에서 키보드로 가로 스크롤한다', async ({ page }) => {
+    await page.setViewportSize(mobile)
+    await mockSession(page)
+    await page.goto('/admin')
+    await expect(details(page)).toHaveCount(3)
+    const table = page.getByRole('region', { name: /^요청 내역 표/ })
+    expect(await table.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0)
+
+    await page.getByRole('combobox', { name: '응답 유형', exact: true }).focus()
+    await page.keyboard.press('Tab')
+    await expect(table).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
+    await expectNoHorizontalScroll(page)
+  })
 })
