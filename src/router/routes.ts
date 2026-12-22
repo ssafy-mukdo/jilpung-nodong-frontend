@@ -2,9 +2,17 @@ import type { RouteRecordRaw } from 'vue-router'
 import HomePage from '@/pages/home/HomePage.vue'
 
 const loadChatPage = () => import('@/pages/chat/ChatPage.vue')
+const loadAdminPage = () => import('@/pages/admin/AdminPage.vue')
 const loadMemberPage = () => import('@/pages/mypage/MemberPage.vue')
 
 export const routes: RouteRecordRaw[] = [
+  {
+    path: '/admin',
+    name: 'admin',
+    component: loadAdminPage,
+    meta: { requiresAuth: true, requiresAdmin: true },
+  },
+  { path: '/403', name: 'forbidden', component: () => import('@/pages/error/ForbiddenPage.vue') },
   { path: '/', name: 'home', component: HomePage, meta: { guestOnly: true } },
   {
     path: '/signup',
@@ -39,6 +47,7 @@ export const routes: RouteRecordRaw[] = [
 ]
 
 if (import.meta.env.DEV) {
+  routes.push({ path: '/dev/admin', name: 'admin-preview', component: loadAdminPage })
   routes.push({
     path: '/dev/ui',
     name: 'ui-preview',
