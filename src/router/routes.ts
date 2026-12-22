@@ -2,6 +2,7 @@ import type { RouteRecordRaw } from 'vue-router'
 import HomePage from '@/pages/home/HomePage.vue'
 
 const loadChatPage = () => import('@/pages/chat/ChatPage.vue')
+const loadMemberPage = () => import('@/pages/mypage/MemberPage.vue')
 
 export const routes: RouteRecordRaw[] = [
   { path: '/', name: 'home', component: HomePage, meta: { guestOnly: true } },
@@ -29,6 +30,12 @@ export const routes: RouteRecordRaw[] = [
     component: loadChatPage,
     meta: { requiresAuth: true },
   },
+  {
+    path: '/member',
+    name: 'member',
+    component: loadMemberPage,
+    meta: { requiresAuth: true },
+  },
 ]
 
 if (import.meta.env.DEV) {
@@ -37,4 +44,5 @@ if (import.meta.env.DEV) {
     name: 'ui-preview',
     component: () => import('@/pages/preview/UiPreviewPage.vue'),
   })
+  routes.push({ path: '/dev/member', name: 'member-preview', component: loadMemberPage })
 }
