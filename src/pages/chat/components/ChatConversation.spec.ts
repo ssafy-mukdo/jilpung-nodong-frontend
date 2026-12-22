@@ -5,7 +5,9 @@ import { ref } from 'vue'
 import ChatConversation from './ChatConversation.vue'
 import { clearDrafts } from '../drafts'
 import { useAuthStore } from '@/stores/authStore'
+import { streamChatMessage } from '@/api/chatStreamApi'
 
+vi.mock('@/api/chatStreamApi', () => ({ streamChatMessage: vi.fn() }))
 const state = vi.hoisted(() => ({ current: null as unknown }))
 vi.mock('../composables/useChatMessages', () => ({ useChatMessages: () => state.current }))
 
@@ -41,10 +43,13 @@ function history() {
     errorStatus: ref<number | null>(null),
     retry: vi.fn(),
     loadMore: vi.fn(),
+    loadMessages: vi.fn(),
+    upsertMessages: vi.fn(),
   }
 }
 beforeEach(() => {
   clearDrafts()
+  vi.mocked(streamChatMessage).mockReset()
   state.current = history()
 })
 
@@ -64,6 +69,33 @@ describe('대화 상세', () => {
     expect(wrapper.find('.message__sources').exists()).toBe(false)
     expect(document.activeElement).toBe(toggle.element)
     expect(wrapper.get('[aria-label="질문 전송"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('공백·초과 입력을 차단하고 ShiftEnter·IME를 지키며 Enter 전송 중 중복을 막는다', async () => {
+    const { wrapper, auth } = setup()
+    auth.member = { memberId: 1 } as never
+    await flushPromises()
+    const field = wrapper.get('textarea')
+    const send = wrapper.get('[aria-label="질문 전송"]')
+    await field.setValue('   ')
+    expect(send.attributes('disabled')).toBeDefined()
+    await field.setValue('x'.repeat(2001))
+    expect(send.attributes('disabled')).toBeDefined()
+    await field.setValue('상담 질문')
+    await field.trigger('keydown', { key: 'Enter', shiftKey: true })
+    await field.trigger('keydown', { key: 'Enter', isComposing: true })
+    await field.trigger('compositionstart')
+    await field.trigger('keydown', { key: 'Enter' })
+    expect(streamChatMessage).not.toHaveBeenCalled()
+    await field.trigger('compositionend')
+    vi.mocked(streamChatMessage).mockImplementation(() => new Promise(() => {}))
+    await field.trigger('keydown', { key: 'Enter' })
+    await field.trigger('keydown', { key: 'Enter' })
+    await send.trigger('click')
+    expect(streamChatMessage).toHaveBeenCalledTimes(1)
+    expect(field.attributes('readonly')).toBeDefined()
+    expect(wrapper.text()).toContain('답변을 준비하고 있습니다')
     wrapper.unmount()
   })
 

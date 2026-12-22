@@ -10,6 +10,12 @@ import { API_BASE_URL } from '@/constants/api'
 import type { LoginRequest } from '@/types/auth'
 import type { MemberResponse } from '@/types/member'
 
+interface RequestAuth {
+  accessToken: string | null
+  session: number
+  tokenVersion: number
+}
+
 interface AuthRequestConfig extends InternalAxiosRequestConfig {
   authSession?: number
   authTokenVersion?: number
@@ -27,6 +33,7 @@ export const useAuthStore = defineStore('auth', () => {
   let initialization: Promise<void> | undefined
   let refreshRequest: Promise<void> | undefined
   let cookieRequests = Promise.resolve()
+  const expirationListeners = new Set<() => void>()
 
   function clearSession() {
     session += 1
@@ -120,13 +127,66 @@ export const useAuthStore = defineStore('auth', () => {
     await queueCookieRequest(authApi.logout)
   }
 
-  function installInterceptors(onExpired: () => void) {
-    function expireSession(currentSession: number) {
-      if (currentSession !== session) return
-      const wasAuthenticated = isAuthenticated.value
-      clearSession()
-      if (wasAuthenticated) onExpired()
+  function expireSession(currentSession: number) {
+    if (currentSession !== session) return
+    const wasAuthenticated = isAuthenticated.value
+    clearSession()
+    if (wasAuthenticated) expirationListeners.forEach((listener) => listener())
+  }
+
+  async function getRequestAuth(): Promise<RequestAuth> {
+    const currentSession = session
+    await refreshRequest
+    assertCurrentSession(currentSession)
+    return { accessToken, session, tokenVersion }
+  }
+
+  async function refreshRequestAuth(previous: RequestAuth): Promise<RequestAuth> {
+    assertCurrentSession(previous.session)
+    if (!previous.accessToken) throw new Error('인증이 필요합니다.')
+    try {
+      if (previous.tokenVersion === tokenVersion) await refresh()
+      assertCurrentSession(previous.session)
+      return await getRequestAuth()
+    } catch (error) {
+      expireSession(previous.session)
+      throw error
     }
+  }
+
+  // Fetch receives only Response objects; bearer tokens stay inside this store.
+  async function authenticatedFetch(path: string, init: RequestInit): Promise<Response> {
+    const url = new URL(path, window.location.href)
+    if (url.origin !== window.location.origin || !url.pathname.startsWith(`${API_BASE_URL}/`)) {
+      throw new Error('인증 요청 주소가 올바르지 않습니다.')
+    }
+    let auth = await getRequestAuth()
+    const send = () => {
+      init.signal?.throwIfAborted()
+      assertCurrentSession(auth.session)
+      const headers = new Headers(init.headers)
+      if (auth.accessToken) headers.set('Authorization', `Bearer ${auth.accessToken}`)
+      else headers.delete('Authorization')
+      return fetch(path, { ...init, credentials: 'same-origin', headers })
+    }
+    const response = await send()
+    if (response.status !== 401 || !auth.accessToken) return response
+    try {
+      auth = await refreshRequestAuth(auth)
+    } catch {
+      return response
+    }
+    init.signal?.throwIfAborted()
+    await response.body?.cancel()
+    const retried = await send()
+    if (retried.status === 401 && auth.tokenVersion === tokenVersion && !refreshRequest) {
+      expireSession(auth.session)
+    }
+    return retried
+  }
+
+  function installInterceptors(onExpired: () => void) {
+    expirationListeners.add(onExpired)
 
     const requestId = apiClient.interceptors.request.use(async (config: AuthRequestConfig) => {
       const url = new URL(apiClient.getUri(config), window.location.href)
@@ -185,12 +245,22 @@ export const useAuthStore = defineStore('auth', () => {
     })
 
     return () => {
+      expirationListeners.delete(onExpired)
       apiClient.interceptors.request.eject(requestId)
       apiClient.interceptors.response.eject(responseId)
     }
   }
 
-  return { member, initialized, isAuthenticated, initialize, login, logout, installInterceptors }
+  return {
+    member,
+    initialized,
+    isAuthenticated,
+    initialize,
+    login,
+    logout,
+    installInterceptors,
+    authenticatedFetch,
+  }
 })
 
 export function installAuthInterceptors(pinia: Pinia, onExpired: () => void) {

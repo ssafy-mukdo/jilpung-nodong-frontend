@@ -23,7 +23,7 @@ export function useChatMessages(roomId: MaybeRefOrGetter<number | undefined>) {
   const errorStatus = ref<number | null>(null)
   let controller = new AbortController()
   let cursor: string | undefined
-  let pending: Promise<void> | undefined
+  let pending: Promise<boolean> | undefined
   let failedAppend = false
 
   function cancel() {
@@ -46,10 +46,10 @@ export function useChatMessages(roomId: MaybeRefOrGetter<number | undefined>) {
     )
   }
 
-  function load(append: boolean): Promise<void> {
+  function load(append: boolean): Promise<boolean> {
     if (pending) return pending
     const id = toValue(roomId)
-    if (!id || !auth.member || (append && !hasMore.value)) return Promise.resolve()
+    if (!id || !auth.member || (append && !hasMore.value)) return Promise.resolve(false)
     const signal = controller.signal
     isLoading.value = !append
     isLoadingMore.value = append
@@ -57,18 +57,20 @@ export function useChatMessages(roomId: MaybeRefOrGetter<number | undefined>) {
     errorStatus.value = null
     pending = listChatMessages(id, append ? cursor : undefined, 20, signal)
       .then((page) => {
-        if (signal.aborted) return
+        if (signal.aborted) return false
         if (!append) messages.value = []
         upsertMessages(page.content)
         cursor = page.nextCursor ?? undefined
         hasMore.value = page.hasNext
         hasLoaded.value = true
+        return true
       })
       .catch((failure: unknown) => {
-        if (signal.aborted || isCancel(failure)) return
+        if (signal.aborted || isCancel(failure)) return false
         failedAppend = append
         error.value = '대화를 불러오지 못했습니다. 다시 시도해 주세요.'
         errorStatus.value = isAxiosError(failure) ? (failure.response?.status ?? null) : null
+        return false
       })
       .finally(() => {
         if (signal.aborted) return
@@ -77,6 +79,11 @@ export function useChatMessages(roomId: MaybeRefOrGetter<number | undefined>) {
         isLoadingMore.value = false
       })
     return pending
+  }
+
+  function refreshMessages() {
+    cancel()
+    return load(false)
   }
 
   watch(
@@ -105,6 +112,7 @@ export function useChatMessages(roomId: MaybeRefOrGetter<number | undefined>) {
     error,
     errorStatus,
     loadMessages: () => load(false),
+    refreshMessages,
     loadMore: () => load(true),
     retry: () => load(failedAppend),
     upsertMessages,

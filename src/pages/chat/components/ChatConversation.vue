@@ -1,19 +1,30 @@
 <script setup lang="ts">
 import { ArrowUp, BookOpen, CalendarDays, ChevronDown, Wind } from '@lucide/vue'
-import { nextTick, ref, useId, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
 import { useAuthStore } from '@/stores/authStore'
-import { useChatMessages } from '../composables/useChatMessages'
+import { useChatStream } from '../composables/useChatStream'
 import { clearDrafts, readDraft, writeDraft } from '../drafts'
 
-const props = defineProps<{ roomId: number }>()
+const props = defineProps<{ roomId?: number }>()
+const emit = defineEmits<{ created: [id: number] }>()
 const auth = useAuthStore()
-const history = useChatMessages(() => props.roomId)
-const { messages, isLoading, isLoadingMore, hasLoaded, hasMore, error, errorStatus } = history
+const stream = useChatStream(
+  () => props.roomId,
+  (id) => {
+    writeDraft(id, draft.value)
+    writeDraft(0, '')
+    emit('created', id)
+  },
+)
+const { history, messages, sending, notice, noticeIsError, needsRecovery, preservedQuestion } =
+  stream
+const { isLoading, isLoadingMore, hasLoaded, hasMore, error, errorStatus } = history
+const showMessages = computed(() => hasLoaded.value || !props.roomId || messages.value.length > 0)
 const viewport = useTemplateRef<globalThis.HTMLElement>('viewport')
-const draft = ref(readDraft(props.roomId))
+const draft = ref(readDraft(props.roomId ?? 0))
 const openedSources = ref(new Set<number>())
 const fieldId = useId()
 const formatter = new Intl.DateTimeFormat('ko-KR', { hour: 'numeric', minute: '2-digit' })
@@ -34,17 +45,71 @@ watch(
 watch(
   () => props.roomId,
   (id) => {
-    draft.value = readDraft(id)
+    draft.value = readDraft(id ?? 0)
     openedSources.value = new Set()
   },
 )
-watch(draft, (value) => writeDraft(props.roomId, value))
+watch(draft, (value) => writeDraft(props.roomId ?? 0, value))
+const following = ref(true)
+const composing = ref(false)
+let initiallyPositioned = false
+const canSend = computed(
+  () =>
+    !!draft.value.trim() &&
+    draft.value.length <= 2000 &&
+    !sending.value &&
+    !needsRecovery.value &&
+    !isLoading.value &&
+    !error.value,
+)
+function trackScroll() {
+  const element = viewport.value
+  if (element)
+    following.value = element.scrollHeight - element.scrollTop - element.clientHeight < 80
+}
 watch([hasLoaded, isLoading], async ([loaded, loading]) => {
-  if (!loaded || loading) return
+  if (!loaded) initiallyPositioned = false
+  if (!loaded || loading || initiallyPositioned) return
+  initiallyPositioned = true
   await nextTick()
   const element = viewport.value
   if (element) element.scrollTop = element.scrollHeight
+  await globalThis.document?.fonts?.ready
+  if (element && following.value && element === viewport.value)
+    element.scrollTop = element.scrollHeight
 })
+
+watch(
+  () => messages.value.map((message) => message.content).join(''),
+  async () => {
+    if (!following.value) return
+    await nextTick()
+    const element = viewport.value
+    if (element) element.scrollTop = element.scrollHeight
+  },
+)
+async function send() {
+  if (!canSend.value || composing.value) return
+  const content = draft.value
+  following.value = true
+  const submitted = await stream.submit(content)
+  if (submitted && draft.value === content) draft.value = ''
+}
+function onKeydown(event: globalThis.KeyboardEvent) {
+  if (
+    event.key !== 'Enter' ||
+    event.shiftKey ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    composing.value
+  )
+    return
+  event.preventDefault()
+  void send()
+}
+function restoreQuestion() {
+  if (!draft.value) draft.value = preservedQuestion.value
+}
 
 function dateKey(value: string) {
   const date = new Date(value)
@@ -81,6 +146,7 @@ function toggleSources(id: number) {
       aria-label="대화 내역"
       :aria-busy="isLoading || isLoadingMore"
       tabindex="0"
+      @scroll="trackScroll"
     >
       <p v-if="isLoading" role="status" class="conversation__sr">대화 내역을 불러오는 중입니다.</p>
       <div v-if="isLoading" class="conversation__skeleton" aria-hidden="true">
@@ -88,7 +154,7 @@ function toggleSources(id: number) {
         <BaseSkeleton width="76%" height="100px" />
         <BaseSkeleton width="54%" height="60px" />
       </div>
-      <div v-else-if="!hasLoaded && error" class="conversation__state">
+      <div v-else-if="!showMessages && error" class="conversation__state">
         <h2 role="alert">{{ error }}</h2>
         <BaseButton
           v-if="errorStatus !== 403 && errorStatus !== 404"
@@ -98,7 +164,7 @@ function toggleSources(id: number) {
         >
         <RouterLink :to="{ name: 'chat' }">상담 목록으로</RouterLink>
       </div>
-      <template v-else-if="hasLoaded">
+      <template v-else-if="showMessages">
         <div v-if="hasMore || error" class="conversation__older">
           <p v-if="error" role="alert">{{ error }}</p>
           <RouterLink v-if="errorStatus === 403 || errorStatus === 404" :to="{ name: 'chat' }"
@@ -108,14 +174,17 @@ function toggleSources(id: number) {
             v-else
             variant="secondary"
             :loading="isLoadingMore"
+            :disabled="sending && !hasLoaded"
             @click="loadOlder(Boolean(error))"
-            >{{ error ? '이전 메시지 다시 시도' : '이전 메시지 불러오기' }}</BaseButton
+            >{{
+              error ? (hasLoaded ? '이전 메시지 다시 시도' : '다시 시도') : '이전 메시지 불러오기'
+            }}</BaseButton
           >
         </div>
-        <div v-if="messages.length === 0" class="conversation__state">
+        <div v-if="messages.length === 0 && !sending" class="conversation__state">
           <Wind :size="36" aria-hidden="true" />
           <h2>아직 대화가 없습니다</h2>
-          <p>상담할 내용을 미리 작성해 둘 수 있습니다.</p>
+          <p>궁금한 노동 문제를 질문해 주세요.</p>
         </div>
         <template v-for="(message, index) in messages" :key="message.messageId">
           <p
@@ -136,7 +205,10 @@ function toggleSources(id: number) {
             </div>
             <div class="message__row">
               <div class="message__bubble">
-                <p class="message__text">{{ message.content }}</p>
+                <p v-if="message.content" class="message__text">{{ message.content }}</p>
+                <span v-else-if="sending" class="conversation__waiting" role="status"
+                  >답변을 준비하고 있습니다.</span
+                >
                 <template v-if="message.messageRole === 'ASSISTANT' && message.sources?.length">
                   <button
                     type="button"
@@ -176,6 +248,10 @@ function toggleSources(id: number) {
           :id="fieldId"
           v-model="draft"
           maxlength="2000"
+          :readonly="sending || needsRecovery"
+          @keydown="onKeydown"
+          @compositionstart="composing = true"
+          @compositionend="composing = false"
           rows="2"
           placeholder="상담할 내용을 입력하세요"
           :aria-describedby="`${fieldId}-count ${fieldId}-notice`"
@@ -184,7 +260,8 @@ function toggleSources(id: number) {
           <span :id="`${fieldId}-count`">{{ draft.length.toLocaleString('ko-KR') }} / 2,000</span
           ><button
             type="button"
-            disabled
+            :disabled="!canSend"
+            @click="send"
             aria-label="질문 전송"
             :aria-describedby="`${fieldId}-notice`"
           >
@@ -193,8 +270,24 @@ function toggleSources(id: number) {
         </div>
       </div>
       <p :id="`${fieldId}-notice`" class="conversation__notice">
-        질문 전송은 준비 중입니다. 작성 내용은 현재 세션에서만 보관됩니다.
+        {{ sending ? '답변을 받는 중입니다.' : 'Enter로 전송 · Shift+Enter로 줄바꿈' }}
       </p>
+      <div v-if="notice || preservedQuestion" class="conversation__recovery">
+        <p v-if="notice" :role="noticeIsError ? 'alert' : 'status'">{{ notice }}</p>
+        <BaseButton
+          v-if="needsRecovery"
+          variant="secondary"
+          :loading="sending"
+          @click="stream.recover()"
+          >대화 내역 다시 확인</BaseButton
+        >
+        <BaseButton
+          v-if="preservedQuestion && !sending && !needsRecovery && !draft"
+          variant="secondary"
+          @click="restoreQuestion"
+          >이전 질문 복원</BaseButton
+        >
+      </div>
       <p class="conversation__disclaimer">
         AI 답변은 참고용입니다. 중요한 내용은 출처를 확인해 주세요.
       </p>
@@ -369,7 +462,30 @@ function toggleSources(id: number) {
   border-radius: 50%;
   color: var(--text-muted);
   background: var(--sidebar);
-  cursor: not-allowed;
+  cursor: pointer;
+  &:not(:disabled) {
+    color: var(--on-brand);
+    background: var(--brand-blue);
+  }
+  &:disabled {
+    cursor: not-allowed;
+  }
+}
+.conversation__recovery {
+  margin-block-start: 12px;
+  color: var(--text-secondary);
+  font-size: var(--type-caption);
+}
+.conversation__recovery p {
+  margin: 0 0 8px;
+}
+.conversation__waiting {
+  color: var(--text-secondary);
+}
+@media (prefers-reduced-motion: reduce) {
+  .message__sources-toggle > svg:last-child {
+    transition: none;
+  }
 }
 .conversation__notice,
 .conversation__disclaimer {

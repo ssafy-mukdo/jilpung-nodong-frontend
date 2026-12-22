@@ -31,6 +31,15 @@ const room = computed(() =>
   roomId.value === undefined ? undefined : chat.roomDetails[roomId.value],
 )
 const showList = ref(false)
+const newConversation = ref(!isRoomRoute.value)
+async function startConversation() {
+  newConversation.value = true
+  showList.value = false
+  await router.push({ name: 'chat' })
+}
+async function onRoomCreated(id: number) {
+  await router.replace({ name: 'chat-room', params: { roomId: id } })
+}
 const roomHeading = useTemplateRef<globalThis.HTMLElement>('roomHeading')
 const sidebar = useTemplateRef<InstanceType<typeof ChatSidebar>>('sidebar')
 const loadingDetail = ref(false)
@@ -40,9 +49,8 @@ const reloadDetail = ref(0)
 const logoutPending = ref(false)
 watch(() => auth.member?.memberId, clearDrafts)
 
-type RoomAction = 'create' | 'rename' | 'delete'
-type DialogAction =
-  { kind: 'create' } | { kind: 'rename' | 'delete'; roomId: number; roomTitle: string }
+type RoomAction = 'rename' | 'delete'
+type DialogAction = { kind: 'rename' | 'delete'; roomId: number; roomTitle: string }
 
 const action = ref<DialogAction | null>(null)
 const dialogOpen = ref(false)
@@ -55,12 +63,11 @@ onBeforeUnmount(() => {
   actionGeneration += 1
 })
 const dialogTitle = computed(() => {
-  if (action.value?.kind === 'create') return '새 상담방을 만들까요?'
   if (action.value?.kind === 'rename') return '상담 제목 변경'
   return '상담방을 삭제할까요?'
 })
 const headline = computed(() => {
-  if (!isRoomRoute.value) return '상담 내역'
+  if (!isRoomRoute.value) return newConversation.value ? '새 상담' : '상담 내역'
   if (room.value && !loadingDetail.value && !detailError.value) return room.value.title
   return '상담방'
 })
@@ -88,7 +95,7 @@ watch(
       return
     }
 
-    loadingDetail.value = true
+    loadingDetail.value = !chat.roomDetails[id]
     try {
       await chat.getRoom(id)
     } catch (error) {
@@ -105,7 +112,8 @@ watch(
 
 watch(
   [isRoomRoute, roomParam],
-  () => {
+  ([hasRoom]) => {
+    if (hasRoom) newConversation.value = false
     actionGeneration += 1
     showList.value = false
     dialogOpen.value = false
@@ -146,9 +154,7 @@ async function showRoomList() {
 
 function openAction(nextAction: RoomAction) {
   if (isSubmitting.value) return
-  if (nextAction === 'create') {
-    action.value = { kind: 'create' }
-  } else {
+  {
     const selected = room.value
     if (!selected) return
     action.value = { kind: nextAction, roomId: selected.roomId, roomTitle: selected.title }
@@ -185,13 +191,7 @@ async function submitAction() {
   actionError.value = ''
 
   try {
-    if (operation.kind === 'create') {
-      const created = await chat.createRoom()
-      if (isCurrentAction()) {
-        dialogOpen.value = false
-        await router.push({ name: 'chat-room', params: { roomId: created.roomId } })
-      }
-    } else if (operation.kind === 'rename') {
+    if (operation.kind === 'rename') {
       await chat.renameRoom(operation.roomId, title)
       if (isCurrentAction()) dialogOpen.value = false
     } else {
@@ -210,13 +210,12 @@ async function submitAction() {
   } catch (error) {
     if (isCancel(error) || !isCurrentAction()) return
     const fallback = {
-      create: '상담방을 만들지 못했습니다. 다시 시도해 주세요.',
       rename: '제목을 저장하지 못했습니다. 다시 시도해 주세요.',
       delete: '상담방을 삭제하지 못했습니다. 다시 시도해 주세요.',
     }
     const accessError = roomAccessError(error)
     actionError.value = accessError || fallback[operation.kind]
-    if (accessError && operation.kind !== 'create') {
+    if (accessError) {
       actionUnavailable.value = true
       detailError.value = accessError
       canRetryDetail.value = false
@@ -246,14 +245,14 @@ async function handleLogout() {
 </script>
 
 <template>
-  <div class="chat" :class="{ 'chat--list': !isRoomRoute || showList }">
+  <div class="chat" :class="{ 'chat--list': showList || (!isRoomRoute && !newConversation) }">
     <ChatSidebar
       ref="sidebar"
       class="chat__sidebar"
       :can-return-to-room="isRoomRoute && showList"
       :logout-pending="logoutPending"
       :mutation-pending="isSubmitting"
-      @create="openAction('create')"
+      @create="startConversation"
       @logout="handleLogout"
       @select="showSelectedRoom"
     />
@@ -261,7 +260,7 @@ async function handleLogout() {
     <main class="chat__main" aria-labelledby="chat-heading">
       <header class="chat__header">
         <button
-          v-if="isRoomRoute"
+          v-if="isRoomRoute || newConversation"
           type="button"
           class="chat__icon chat__back"
           aria-label="상담 목록"
@@ -297,7 +296,13 @@ async function handleLogout() {
       </header>
 
       <p v-if="loadingDetail" class="chat-sr-only" role="status">상담방을 불러오는 중입니다.</p>
-      <ChatConversation v-if="room && roomId && !loadingDetail && !detailError" :room-id="roomId" />
+      <ChatConversation
+        v-if="
+          ((room && roomId) || (!isRoomRoute && newConversation)) && !loadingDetail && !detailError
+        "
+        :room-id="roomId"
+        @created="onRoomCreated"
+      />
       <section v-else class="chat__content" :aria-busy="loadingDetail">
         <div v-if="loadingDetail" class="chat__detail-skeleton" aria-hidden="true">
           <BaseSkeleton width="48px" height="48px" radius="50%" />
@@ -325,9 +330,8 @@ async function handleLogout() {
 
     <BaseDialog :model-value="dialogOpen" :title="dialogTitle" @update:model-value="closeAction">
       <form v-if="action" class="chat__dialog" @submit.prevent="submitAction">
-        <p v-if="action.kind === 'create'">새 상담방이 내 상담 목록에 추가됩니다.</p>
         <BaseInput
-          v-else-if="action.kind === 'rename'"
+          v-if="action.kind === 'rename'"
           v-model="titleDraft"
           label="상담 제목"
           :maxlength="CHAT_ROOM_TITLE_MAX_LENGTH"
@@ -354,7 +358,7 @@ async function handleLogout() {
             :loading="isSubmitting"
             :disabled="actionUnavailable"
           >
-            {{ action.kind === 'create' ? '만들기' : action.kind === 'rename' ? '저장' : '삭제' }}
+            {{ action.kind === 'rename' ? '저장' : '삭제' }}
           </BaseButton>
         </div>
       </form>
