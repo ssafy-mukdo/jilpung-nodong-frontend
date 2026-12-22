@@ -156,10 +156,8 @@ const arrowPair = (before: string, after: string) => ({
   spoken: `${before}에서 ${after}${after.endsWith('미만') ? '으로' : '로'}`,
 })
 const NO_CHANGE = '변동 없음'
-const changeLabel = (rate: number, words: { down: string; up: string }) => {
-  const label = formatReductionPct(rate, words)
-  return label === '0%' ? NO_CHANGE : label
-}
+const changeLabel = (rate: number, words: { down: string; up: string }) =>
+  rate === 0 ? NO_CHANGE : formatReductionPct(rate, words)
 // 일부 모델을 빼고 더한 총합에는 그 사실을 붙인다.
 const summaryTotal = ({ cost }: EvaluationResult) =>
   cost?.hasUnpricedModel && cost.totalCostUsd != null
@@ -176,13 +174,15 @@ const costSummary = computed(() => {
   const noCost = baseline.cost == null && optimized.cost == null
   const unpriced = Boolean(baseline.cost?.hasUnpricedModel || optimized.cost?.hasUnpricedModel)
   // 계산하지 못한 모델이 있으면 비교 값이 와도 절감률이 부풀려질 수 있어 비교하지 않는다.
-  if (unpriced || before == null || after == null || saved == null || rate == null) {
+  const missing = before == null || after == null || saved == null || rate == null
+  // 유한하지 않은 비율은 표시할 수 없으므로 비교 불가로 둔다.
+  if (unpriced || missing || !Number.isFinite(rate)) {
     return {
       change: null,
       // 빈 문자열이면 비용 정보가 아예 없는 응답이다.
       totals: noCost
         ? ''
-        : `1,000건당 기준 방식 ${summaryTotal(baseline)}, 개선 방식 ${summaryTotal(optimized)}`,
+        : `1,000건당 금액: 기준 방식 ${summaryTotal(baseline)}, 개선 방식 ${summaryTotal(optimized)}`,
       unpriced,
     }
   }
@@ -204,8 +204,8 @@ const latencySummary = computed(() => {
   if (!detail.value) return null
   const { baseline, optimized, comparison } = detail.value
   const rate = comparison?.latencyReductionPct
-  if (baseline.latencyMs == null || optimized.latencyMs == null || rate == null)
-    return { change: null }
+  const missing = baseline.latencyMs == null || optimized.latencyMs == null || rate == null
+  if (missing || !Number.isFinite(rate)) return { change: null }
   return {
     change: {
       ...arrowPair(formatLatency(baseline.latencyMs), formatLatency(optimized.latencyMs)),
@@ -451,7 +451,9 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
               있습니다. 자료 검색 도구가 쓰는 임베딩 비용은 양쪽 모두 포함하지 않습니다. 모델명과
               단가는 조회 시점의 설정을 따르므로 지난 이력은 실행 당시와 다를 수 있습니다.
             </p>
-            <p class="eval-hint">금액은 이번 실행 1건의 비용을 1,000건으로 환산한 값입니다.</p>
+            <p v-if="costSummary?.change || costSummary?.totals" class="eval-hint">
+              금액은 이번 실행 1건의 비용을 1,000건으로 환산한 값입니다.
+            </p>
           </section>
           <div class="eval-cards">
             <article

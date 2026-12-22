@@ -49,11 +49,13 @@ export function formatReductionPct(
   value: number | null | undefined,
   { down, up }: { down: string; up: string },
 ) {
-  if (value == null) return EMPTY
-  // 반올림하면 0이 되는 값에 증감 낱말이 붙지 않게 먼저 반올림한다.
+  if (value == null || !Number.isFinite(value)) return EMPTY
+  if (!value) return '0%'
+  const word = value > 0 ? down : up
+  // 반올림하면 0이 되어도 실제 0은 아니므로 0%와 구분한다.
   const amount = Math.round(Math.abs(value) * 10) / 10
-  if (!amount) return '0%'
-  return `${numberFormat.format(amount)}% ${value > 0 ? down : up}`
+  if (!amount) return word ? `0.1% 미만 ${word}` : '0.1% 미만'
+  return `${numberFormat.format(amount)}% ${word}`
 }
 
 // 요청 1건의 금액은 너무 작아 읽기 어려우므로 1,000건으로 환산해 보여준다.

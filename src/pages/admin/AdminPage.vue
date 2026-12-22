@@ -50,6 +50,9 @@ const duration = (value: number | null | undefined, fallback = '미집계') =>
 // 진행 중인 요청은 값이 아직 없는 것이라 다른 상태와 문구를 나눈다.
 const absent = (request: MetricsRequest, label: string) =>
   request.status === 'RUNNING' ? '진행 중' : label
+// 검색 관련 값이 하나라도 있으면 검색을 한 요청이라, 나머지 빈 값은 다른 문구를 쓴다.
+const searched = (request: MetricsRequest) =>
+  request.faqSimilarity != null || request.jevResult != null || request.embeddingTokens != null
 const ratio = computed(() =>
   faqRatio.value == null ? '산출 불가' : `${(faqRatio.value * 100).toFixed(1)}%`,
 )
@@ -377,7 +380,7 @@ function retry(title: globalThis.HTMLElement | null) {
                             <dd>
                               {{
                                 request.faqSimilarity == null
-                                  ? absent(request, '검색 안 함')
+                                  ? absent(request, searched(request) ? '값 없음' : '검색 안 함')
                                   : request.faqSimilarity.toFixed(4)
                               }}
                             </dd>
@@ -387,7 +390,10 @@ function retry(title: globalThis.HTMLElement | null) {
                             <dd>
                               {{
                                 request.jevResult == null
-                                  ? absent(request, '판정 안 함')
+                                  ? absent(
+                                      request,
+                                      searched(request) ? '판정 결과 없음' : '판정 안 함',
+                                    )
                                   : (jevLabels[request.jevResult] ?? request.jevResult)
                               }}
                             </dd>
@@ -398,16 +404,41 @@ function retry(title: globalThis.HTMLElement | null) {
                           </div>
                           <div>
                             <dt>입력 토큰</dt>
-                            <dd>{{ number(request.inputTokens) }}</dd>
+                            <dd>
+                              {{
+                                number(
+                                  request.inputTokens,
+                                  absent(
+                                    request,
+                                    request.llmCallCount === 0 ? '호출 없음' : '미집계',
+                                  ),
+                                )
+                              }}
+                            </dd>
                           </div>
                           <div>
                             <dt>출력 토큰</dt>
-                            <dd>{{ number(request.outputTokens) }}</dd>
+                            <dd>
+                              {{
+                                number(
+                                  request.outputTokens,
+                                  absent(
+                                    request,
+                                    request.llmCallCount === 0 ? '호출 없음' : '미집계',
+                                  ),
+                                )
+                              }}
+                            </dd>
                           </div>
                           <div>
                             <dt>임베딩 토큰</dt>
                             <dd>
-                              {{ number(request.embeddingTokens, absent(request, '검색 안 함')) }}
+                              {{
+                                number(
+                                  request.embeddingTokens,
+                                  absent(request, searched(request) ? '미집계' : '검색 안 함'),
+                                )
+                              }}
                             </dd>
                           </div>
                           <div>
@@ -434,7 +465,9 @@ function retry(title: globalThis.HTMLElement | null) {
                                 </div>
                               </template>
                               <span v-else>{{
-                                request.modelUsage === null ? '미집계' : '호출 없음'
+                                request.modelUsage === null
+                                  ? absent(request, '미집계')
+                                  : '호출 없음'
                               }}</span>
                             </dd>
                           </div>

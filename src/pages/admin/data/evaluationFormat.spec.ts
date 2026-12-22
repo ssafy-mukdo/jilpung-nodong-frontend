@@ -63,8 +63,23 @@ it('절감률은 부호에 따라 낱말을 바꾸고 소수 첫째 자리까지
   expect(formatReductionPct(7.142857142857142, tokens)).toBe('7.1% 감소')
   expect(formatReductionPct(-0.5, tokens)).toBe('0.5% 증가')
   expect(formatReductionPct(0.05, tokens)).toBe('0.1% 감소')
-  expect(formatReductionPct(0.04, tokens)).toBe('0%')
-  expect(formatReductionPct(-0.04, tokens)).toBe('0%')
+})
+
+it('정확히 0일 때만 0%로 적고 반올림해 0이 되는 값은 0.1% 미만으로 적는다', () => {
+  expect(formatReductionPct(0, latency)).toBe('0%')
+  expect(formatReductionPct(-0, latency)).toBe('0%')
+  expect(formatReductionPct(0.03, latency)).toBe('0.1% 미만 단축')
+  expect(formatReductionPct(-0.03, latency)).toBe('0.1% 미만 증가')
+  expect(formatReductionPct(0.04, tokens)).toBe('0.1% 미만 감소')
+  const noWords = { down: '', up: '' }
+  expect(formatReductionPct(0.03, noWords)).toBe('0.1% 미만')
+  expect(formatReductionPct(-0.03, noWords)).toBe('0.1% 미만')
+})
+
+it('유한하지 않은 비율은 빈 표시를 쓴다', () => {
+  for (const value of [Number.NaN, Infinity, -Infinity]) {
+    expect(formatReductionPct(value, latency)).toBe('—')
+  }
 })
 
 it.each<[number | null | undefined, string]>([

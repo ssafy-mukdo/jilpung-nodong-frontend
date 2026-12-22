@@ -13,6 +13,10 @@ import {
   runningRow,
   summary,
   twoCallRow,
+  undeterminedRow,
+  unjudgedRow,
+  unmeasuredEmbeddingRow,
+  unreportedRow,
   unroutedRow,
 } from './adminMetricsFixtures'
 import { expect, test } from './fixtures'
@@ -149,8 +153,10 @@ test('빈 기간과 값이 없는 지표는 NaN이나 임의의 0 없이 표시�
   await expect(page.locator('main')).not.toContainText(/NaN|Infinity/)
   await page.goto('/dev/admin?scenario=null')
   await expect(details(page)).toHaveCount(20)
-  await details(page).first().click()
-  await expect(page.getByText('미집계', { exact: true }).first()).toBeVisible()
+  // 첫 행은 진행 중이라 끝난 요청인 둘째 행을 펼친다.
+  await details(page).nth(1).click()
+  for (const term of [/^입력 토큰$/, /^출력 토큰$/, /^모델 호출 내역$/])
+    await expect(field(page, '.admin-detail', term)).toHaveText('미집계')
   await expect(page.locator('main')).not.toContainText(/NaN|Infinity/)
 })
 
@@ -238,11 +244,11 @@ test('값이 없는 지표는 자리별 문구로, 0은 0으로 표시한다', a
     [/^FAQ 유사도$/, '진행 중'],
     [/^Decision Model 판정$/, '진행 중'],
     [/^LLM 호출$/, '0'],
-    [/^입력 토큰$/, '미집계'],
-    [/^출력 토큰$/, '미집계'],
+    [/^입력 토큰$/, '진행 중'],
+    [/^출력 토큰$/, '진행 중'],
     [/^임베딩 토큰$/, '진행 중'],
     [/^오류 코드$/, '없음'],
-    [/^모델 호출 내역$/, '미집계'],
+    [/^모델 호출 내역$/, '진행 중'],
   ] as const)
     await expect(field(page, '.admin-detail', term)).toHaveText(text)
   await expect(page.locator('main')).not.toContainText(/N\/A|미측정|NaN|Infinity/)
@@ -256,17 +262,52 @@ test('끝난 요청에 값이 없으면 진행 중이 아닌 문구로 표시한
   await page.goto('/admin')
   const cells = page.locator('.admin-table tbody tr').first().getByRole('cell')
   await expect(cells.nth(1)).toHaveText('없음')
-  await expect(cells.nth(2)).toHaveText('미집계')
+  await expect(cells.nth(2)).toHaveText('350 ms')
   await details(page).first().click()
   for (const [term, text] of [
     [/^FAQ 유사도$/, '검색 안 함'],
     [/^Decision Model 판정$/, '판정 안 함'],
+    [/^입력 토큰$/, '호출 없음'],
+    [/^출력 토큰$/, '호출 없음'],
     [/^임베딩 토큰$/, '검색 안 함'],
+    [/^모델 호출 내역$/, '호출 없음'],
   ] as const)
     await expect(field(page, '.admin-detail', term)).toHaveText(text)
 })
 
-test('모델 호출 내역은 호출 순서를 붙이고 값이 없으면 미집계나 호출 없음으로 표시한다', async ({
+test('끝난 요청의 빈 값은 검색과 모델 호출 여부에 맞는 문구로 표시한다', async ({ page }) => {
+  await mockSession(page)
+  const content = [undeterminedRow, unjudgedRow, unmeasuredEmbeddingRow, unreportedRow]
+  await mockMetrics(page, (kind) => ({
+    data: kind === 'summary' ? summary : { ...onePage, content },
+  }))
+  await page.goto('/admin')
+  for (const [row, expected] of [
+    [undeterminedRow, [[/^FAQ 유사도$/, '값 없음']]],
+    [
+      unjudgedRow,
+      [
+        [/^FAQ 유사도$/, '값 없음'],
+        [/^Decision Model 판정$/, '판정 결과 없음'],
+      ],
+    ],
+    [unmeasuredEmbeddingRow, [[/^임베딩 토큰$/, '미집계']]],
+    [
+      unreportedRow,
+      [
+        [/^입력 토큰$/, '미집계'],
+        [/^출력 토큰$/, '미집계'],
+        [/^모델 호출 내역$/, '미집계'],
+      ],
+    ],
+  ] as const) {
+    await page.getByRole('button', { name: `요청 ${row.requestId} 상세 보기` }).click()
+    for (const [term, text] of expected)
+      await expect(field(page, `#request-${row.requestId} .admin-detail`, term)).toHaveText(text)
+  }
+})
+
+test('모델 호출 내역은 호출 순서를 붙이고 값이 없으면 호출 없음이나 진행 중으로 표시한다', async ({
   page,
 }) => {
   await mockSession(page)
@@ -290,7 +331,11 @@ test('모델 호출 내역은 호출 순서를 붙이고 값이 없으면 미집
     /^1차 호출\s*모델명 미상\s*입력 미집계 \/ 출력 미집계$/,
   ])
   await expect(await modelUsage(faqRow)).toHaveText('호출 없음')
-  await expect(await modelUsage(runningRow)).toHaveText('미집계')
+  for (const term of [/^입력 토큰$/, /^출력 토큰$/])
+    await expect(field(page, `#request-${faqRow.requestId} .admin-detail`, term)).toHaveText(
+      '호출 없음',
+    )
+  await expect(await modelUsage(runningRow)).toHaveText('진행 중')
   await expect(page.getByText('미집계는 값을 보고받지 못한 항목입니다.')).toBeVisible()
 })
 

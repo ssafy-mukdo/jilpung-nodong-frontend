@@ -275,11 +275,13 @@ test('PARTIAL이면 성공한 답변을 남기고 실패한 카드에 오류 코
   await expect(page.getByText('일부 실패', { exact: true }).first()).toBeVisible()
   await expect(costSummary(page)).toHaveText([
     '비교 불가',
-    '1,000건당 기준 방식 $0.39, 개선 방식 —',
+    '1,000건당 금액: 기준 방식 $0.39, 개선 방식 —',
   ])
   // 실패한 쪽에도 걸린 시간은 있지만 서버가 비율을 주지 않으면 비교하지 않는다.
   await expect(value(comparisonSummary(page), '응답 시간')).toHaveText('비교 불가')
   await expect(comparisonSummary(page).locator('dl')).not.toContainText(/→|%/)
+  // 비교하지 못해도 양쪽 총합이 보이면 환산 기준을 알린다.
+  await expect(page.getByText(/1,000건으로 환산한 값/)).toHaveCount(1)
   await expect(costTotal(card(page, BASELINE))).toHaveText('$0.39')
   await expect(optimized.getByText('비용 정보 없음', { exact: true })).toBeVisible()
   await expect(optimized.getByText(/생성 LLM 토큰/)).toHaveCount(0)
@@ -332,7 +334,7 @@ test('측정하지 못한 토큰과 실제 0을 구분해 보여준다', async (
   await expect(costSummary(page)).toHaveText([
     '비교 불가',
     '비용을 계산하지 못한 모델이 있어 절감액을 비교하지 않습니다.',
-    '1,000건당 기준 방식 —, 개선 방식 $0 (일부만 반영)',
+    '1,000건당 금액: 기준 방식 —, 개선 방식 $0 (일부만 반영)',
   ])
   await expect(
     baseline.getByText('비용을 계산하지 못한 모델이 있어 총합을 구하지 못했습니다.'),
@@ -413,16 +415,59 @@ test('1,000건 금액이 0.01달러 미만이면 미만으로 읽어 준다', as
   await expect(costSummary(page).nth(1)).toHaveText('1,000건당 기준, $0.39 절감')
 })
 
-test('절감액과 절감률 가운데 하나라도 없으면 비교 불가로 보여준다', async ({ page }) => {
-  const comparison = { ...increasedDetail.comparison, costReductionPct: null }
-  await mockApi(page, { handlers: { [COMPARE]: reply({ ...increasedDetail, comparison }) } })
+for (const key of ['costSavedUsd', 'costReductionPct'] as const) {
+  test(`절감액과 절감률 가운데 ${key}만 없어도 비교 불가로 보여준다`, async ({ page }) => {
+    const comparison = { ...increasedDetail.comparison, [key]: null }
+    await mockApi(page, { handlers: { [COMPARE]: reply({ ...increasedDetail, comparison }) } })
+    await open(page)
+    await run(page)
+    await expect(costSummary(page)).toHaveText([
+      '비교 불가',
+      '1,000건당 금액: 기준 방식 $0.39, 개선 방식 $0.41',
+    ])
+    await expect(value(comparisonSummary(page), '비용')).not.toContainText(/→|%/)
+  })
+}
+
+test('한쪽 총비용만 없으면 비교 값이 와도 비교 불가로 보여준다', async ({ page }) => {
+  // 서버 규칙을 어긴 응답이다. 금액 없이 절감률만 보이지 않아야 한다.
+  const optimized = {
+    ...increasedDetail.optimized,
+    cost: { ...increasedDetail.optimized.cost, totalCostUsd: null },
+  }
+  await mockApi(page, {
+    handlers: { [COMPARE]: reply({ ...increasedDetail, optimized }) },
+  })
   await open(page)
   await run(page)
   await expect(costSummary(page)).toHaveText([
     '비교 불가',
-    '1,000건당 기준 방식 $0.39, 개선 방식 $0.41',
+    '1,000건당 금액: 기준 방식 $0.39, 개선 방식 —',
   ])
   await expect(value(comparisonSummary(page), '비용')).not.toContainText(/→|%/)
+})
+
+test('한쪽 응답 시간이 없으면 비율이 와도 응답 시간은 비교 불가로 보여준다', async ({ page }) => {
+  const optimized = { ...faqDetail.optimized, latencyMs: null }
+  await mockApi(page, { handlers: { [COMPARE]: reply({ ...faqDetail, optimized }) } })
+  await open(page)
+  await run(page)
+  await expect(value(comparisonSummary(page), '응답 시간')).toHaveText('비교 불가')
+})
+
+test('반올림하면 0이 되는 응답 시간 비율은 0.1% 미만으로 보여준다', async ({ page }) => {
+  const optimized = { ...c01Detail.optimized, latencyMs: 10165 }
+  const comparison = { ...c01Detail.comparison, latencyReductionPct: 0.03 }
+  await mockApi(page, {
+    handlers: { [COMPARE]: reply({ ...c01Detail, optimized, comparison }) },
+  })
+  await open(page)
+  await run(page)
+  await expect(change(page, '응답 시간')).toHaveText([
+    '10,168 ms → 10,165 ms',
+    '10,168 ms에서 10,165 ms로',
+    '0.1% 미만 단축',
+  ])
 })
 
 test('비용을 계산하지 못한 모델이 있으면 비교 불가와 모델별 내역을 보여준다', async ({ page }) => {
@@ -432,7 +477,7 @@ test('비용을 계산하지 못한 모델이 있으면 비교 불가와 모델�
   await expect(costSummary(page)).toHaveText([
     '비교 불가',
     '비용을 계산하지 못한 모델이 있어 절감액을 비교하지 않습니다.',
-    '1,000건당 기준 방식 $0.39, 개선 방식 $0.01 미만 (일부만 반영)',
+    '1,000건당 금액: 기준 방식 $0.39, 개선 방식 $0.01 미만 (일부만 반영)',
   ])
   await expect(value(comparisonSummary(page), '비용')).not.toContainText(/→|\d (절감|증가)|%/)
   const baseline = card(page, BASELINE)
@@ -472,7 +517,7 @@ test('계산하지 못한 모델이 있으면 비교 값이 와도 비교 불가
   await expect(costSummary(page)).toHaveText([
     '비교 불가',
     '비용을 계산하지 못한 모델이 있어 절감액을 비교하지 않습니다.',
-    '1,000건당 기준 방식 $0.39, 개선 방식 $0.01 미만 (일부만 반영)',
+    '1,000건당 금액: 기준 방식 $0.39, 개선 방식 $0.01 미만 (일부만 반영)',
   ])
   await expect(value(comparisonSummary(page), '비용')).not.toContainText(/→|%/)
 })
@@ -483,7 +528,7 @@ test('comparison이 없는 응답도 비교 불가로 보여주고 두 카드를
   await run(page)
   await expect(costSummary(page)).toHaveText([
     '비교 불가',
-    '1,000건당 기준 방식 $0.39, 개선 방식 $0.02',
+    '1,000건당 금액: 기준 방식 $0.39, 개선 방식 $0.02',
   ])
   await expect(comparisonSummary(page).locator('dt')).toHaveText(['비용', '응답 시간'])
   await expect(value(comparisonSummary(page), '응답 시간')).toHaveText('비교 불가')
@@ -509,6 +554,7 @@ test('cost 키가 없는 응답은 비용 정보 없음으로 보여주고 생�
   await open(page)
   await run(page)
   await expect(costSummary(page)).toHaveText(['비용 정보 없음'])
+  await expect(page.getByText(/1,000건으로 환산한 값/)).toHaveCount(0)
   await expect(change(page, '응답 시간')).toHaveText([
     '8,000 ms → 1,200 ms',
     '8,000 ms에서 1,200 ms로',
