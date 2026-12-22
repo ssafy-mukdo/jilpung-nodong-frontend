@@ -31,6 +31,21 @@ textarea {
   outline: 2px solid var(--brand-blue);
   outline-offset: 3px;
 }
+
+/* Not 0s, so that transitionend and animationend still fire. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  ::backdrop {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
 ::selection {
   color: var(--selected-text);
   background: var(--selected);

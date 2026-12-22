@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import ChatConversation from './ChatConversation.vue'
-import { clearDrafts } from '../drafts'
+import { clearDrafts } from '@/stores/chatDrafts'
 import { useAuthStore } from '@/stores/authStore'
 import { streamChatMessage } from '@/api/chatStreamApi'
 

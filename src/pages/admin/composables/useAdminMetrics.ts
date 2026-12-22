@@ -1,19 +1,18 @@
+import { isAxiosError } from 'axios'
 import { computed, onScopeDispose, ref, watch } from 'vue'
+import { adminMetricsApi } from '@/api/adminMetricsApi'
 import type {
   AdminMetricsProvider,
-  AdminMetricsScenario,
   MetricsRequest,
   MetricsResponseType,
   MetricsStatus,
   MetricsSummary,
 } from '@/types/adminMetrics'
-import { createAdminMetricsMock, kstDate, metricsPeriod } from '../data/adminMetricsMock'
+import { kstDate, metricsPeriod } from '../data/metricsPeriod'
 
-export function useAdminMetrics(
-  options: { scenario?: AdminMetricsScenario; provider?: AdminMetricsProvider; now?: Date } = {},
-) {
+export function useAdminMetrics(options: { provider?: AdminMetricsProvider; now?: Date } = {}) {
   const now = options.now ?? new Date()
-  const provider = options.provider ?? createAdminMetricsMock({ scenario: options.scenario, now })
+  const provider = options.provider ?? adminMetricsApi
   const from = ref(kstDate(new Date(now.getTime() - 6 * 86_400_000)))
   const to = ref(kstDate(now))
   const status = ref<MetricsStatus | ''>('')
@@ -25,6 +24,7 @@ export function useAdminMetrics(
   const loadingMore = ref(false)
   const summaryError = ref('')
   const requestsError = ref('')
+  const forbidden = ref(false)
   const hasMore = ref(false)
   const period = computed(() => metricsPeriod(from.value, to.value))
   const periodError = computed(() =>
@@ -42,6 +42,10 @@ export function useAdminMetrics(
   let requestsController = new AbortController()
   let disposed = false
 
+  function markForbidden(error: unknown) {
+    if (isAxiosError(error) && error.response?.status === 403) forbidden.value = true
+  }
+
   async function loadSummary() {
     const version = ++summaryVersion
     summaryController.abort()
@@ -53,9 +57,11 @@ export function useAdminMetrics(
     try {
       const result = await provider.summary({ ...period.value }, summaryController.signal)
       if (version === summaryVersion && !disposed) summary.value = result
-    } catch {
-      if (version === summaryVersion && !disposed)
+    } catch (error) {
+      if (version === summaryVersion && !disposed) {
+        markForbidden(error)
         summaryError.value = '요약 지표를 불러오지 못했습니다. 다시 시도해 주세요.'
+      }
     } finally {
       if (version === summaryVersion && !disposed) loadingSummary.value = false
     }
@@ -93,11 +99,13 @@ export function useAdminMetrics(
       requests.value = [...merged.values()]
       hasMore.value = result.hasNext
       nextCursor = result.nextCursor ?? undefined
-    } catch {
-      if (version === requestsVersion && !disposed)
+    } catch (error) {
+      if (version === requestsVersion && !disposed) {
+        markForbidden(error)
         requestsError.value = append
           ? '추가 요청을 불러오지 못했습니다. 더보기를 다시 눌러 주세요.'
           : '요청 목록을 불러오지 못했습니다. 다시 시도해 주세요.'
+      }
     } finally {
       if (version === requestsVersion && !disposed) {
         loadingRequests.value = false
@@ -130,6 +138,7 @@ export function useAdminMetrics(
     loadingMore,
     summaryError,
     requestsError,
+    forbidden,
     hasMore,
     from,
     to,

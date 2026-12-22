@@ -3,6 +3,7 @@ import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '@/api/client'
+import { deleteCurrentMember } from '@/api/memberApi'
 import type { MemberResponse } from '@/types/member'
 import { installAuthInterceptors, useAuthStore } from './authStore'
 
@@ -388,6 +389,64 @@ describe('인증 스토어와 API 요청', () => {
     await Promise.all([request, logout])
     expect(requestPaths().slice(2)).toEqual(['/protected', '/auth/refresh', '/auth/logout'])
     expect(auth.isAuthenticated).toBe(false)
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  it('닉네임을 수정해도 회원 객체를 교체하지 않는다', async () => {
+    adapter.mockImplementationOnce(async (config) => tokenResponse(config, 'login-token'))
+    adapter.mockImplementationOnce(async (config) => success(config, { ...profile }))
+    await auth.login(credentials)
+    const member = auth.member
+
+    auth.updateNickname('새 닉네임')
+
+    expect(auth.member).toBe(member)
+    expect(auth.member).toEqual({ ...profile, nickname: '새 닉네임' })
+    expect(requestPaths()).toEqual(['/auth/login', '/members/me'])
+  })
+
+  it('탈퇴 후에는 로그아웃 요청 없이 로컬 세션만 비운다', async () => {
+    await signIn()
+    adapter.mockImplementation(async (config) => {
+      expect(config.headers.has('Authorization')).toBe(false)
+      return response(config, 204)
+    })
+
+    auth.endSession()
+
+    expect(auth.member).toBeNull()
+    expect(auth.isAuthenticated).toBe(false)
+    expect(auth.initialized).toBe(true)
+    await auth.initialize()
+    await apiClient.get('/after-withdrawal')
+    expect(requestPaths().slice(2)).toEqual(['/after-withdrawal'])
+    expect(onExpired).not.toHaveBeenCalled()
+  })
+
+  it('탈퇴 요청이 401이면 재발급한 토큰으로 본문을 유지해 다시 보낸다', async () => {
+    await signIn()
+    const withdrawals: unknown[][] = []
+    const record = (config: InternalAxiosRequestConfig) =>
+      withdrawals.push([config.method, config.data, config.headers.get('Authorization')])
+    adapter
+      .mockImplementationOnce(async (config) => {
+        record(config)
+        throw unauthorized(config, 'UNAUTHORIZED')
+      })
+      .mockImplementationOnce(async (config) => tokenResponse(config, 'refreshed-token'))
+      .mockImplementationOnce(async (config) => {
+        record(config)
+        return response(config, 204)
+      })
+
+    await expect(deleteCurrentMember({ password: ' password123 ' })).resolves.toBeUndefined()
+
+    const body = JSON.stringify({ password: ' password123 ' })
+    expect(withdrawals).toEqual([
+      ['delete', body, 'Bearer login-token'],
+      ['delete', body, 'Bearer refreshed-token'],
+    ])
+    expect(requestPaths().slice(2)).toEqual(['/members/me', '/auth/refresh', '/members/me'])
     expect(onExpired).not.toHaveBeenCalled()
   })
 

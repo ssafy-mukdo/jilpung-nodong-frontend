@@ -47,11 +47,21 @@ export const routes: RouteRecordRaw[] = [
 ]
 
 if (import.meta.env.DEV) {
-  routes.push({ path: '/dev/admin', name: 'admin-preview', component: loadAdminPage })
+  routes.push({
+    path: '/dev/admin',
+    name: 'admin-preview',
+    component: () => import('@/pages/admin/AdminPreviewPage.vue'),
+  })
   routes.push({
     path: '/dev/ui',
     name: 'ui-preview',
     component: () => import('@/pages/preview/UiPreviewPage.vue'),
   })
-  routes.push({ path: '/dev/member', name: 'member-preview', component: loadMemberPage })
 }
+
+// No meta on purpose: the guard leaves unknown paths alone instead of sending them to login.
+routes.push({
+  path: '/:pathMatch(.*)*',
+  name: 'not-found',
+  component: () => import('@/pages/error/NotFoundPage.vue'),
+})

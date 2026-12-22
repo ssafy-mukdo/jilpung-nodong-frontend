@@ -7,12 +7,12 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
+import { useKeepFocus } from '@/composables/useKeepFocus'
 import { useAuthStore } from '@/stores/authStore'
 import { useChatRoomStore } from '@/stores/chatRoomStore'
 import { CHAT_ROOM_TITLE_MAX_LENGTH } from '@/types/chatRoom'
 import ChatSidebar from './components/ChatSidebar.vue'
 import ChatConversation from './components/ChatConversation.vue'
-import { clearDrafts } from './drafts'
 
 const auth = useAuthStore()
 const chat = useChatRoomStore()
@@ -32,13 +32,23 @@ const room = computed(() =>
 )
 const showList = ref(false)
 const newConversation = ref(!isRoomRoute.value)
+const listShown = computed(() => showList.value || (!isRoomRoute.value && !newConversation.value))
 async function startConversation() {
   newConversation.value = true
   showList.value = false
   await router.push({ name: 'chat' })
+  // Already on /chat the route does not change, so the route watcher cannot move focus.
+  void focusNarrowHeading()
 }
+// 첫 질문으로 방이 생겨 주소가 바뀔 때는 입력란에 있던 초점을 옮기지 않는다.
+let keepComposerFocus = false
 async function onRoomCreated(id: number) {
-  await router.replace({ name: 'chat-room', params: { roomId: id } })
+  keepComposerFocus = true
+  try {
+    await router.replace({ name: 'chat-room', params: { roomId: id } })
+  } finally {
+    keepComposerFocus = false
+  }
 }
 const roomHeading = useTemplateRef<globalThis.HTMLElement>('roomHeading')
 const sidebar = useTemplateRef<InstanceType<typeof ChatSidebar>>('sidebar')
@@ -46,8 +56,16 @@ const loadingDetail = ref(false)
 const detailError = ref('')
 const canRetryDetail = ref(false)
 const reloadDetail = ref(0)
+const keepFocus = useKeepFocus()
+function retryDetail() {
+  void keepFocus(
+    () => roomHeading.value,
+    () => {
+      reloadDetail.value += 1
+    },
+  )
+}
 const logoutPending = ref(false)
-watch(() => auth.member?.memberId, clearDrafts)
 
 type RoomAction = 'rename' | 'delete'
 type DialogAction = { kind: 'rename' | 'delete'; roomId: number; roomTitle: string }
@@ -115,12 +133,14 @@ watch(
   ([hasRoom]) => {
     if (hasRoom) newConversation.value = false
     actionGeneration += 1
+    // 목록이 열려 있었다면 입력란이 가려져 있었으므로 초점을 제목으로 옮긴다.
+    const composerFocusKept = keepComposerFocus && !showList.value
     showList.value = false
     dialogOpen.value = false
     action.value = null
     actionError.value = ''
     actionUnavailable.value = false
-    void focusNarrowHeading()
+    if (!composerFocusKept) void focusNarrowHeading()
   },
   { flush: 'sync' },
 )
@@ -135,8 +155,8 @@ function roomAccessError(error: unknown) {
 async function focusNarrowHeading() {
   if (!globalThis.matchMedia?.('(max-width: 720px)').matches) return
   await nextTick()
-  if (isRoomRoute.value) roomHeading.value?.focus({ preventScroll: true })
-  else sidebar.value?.focusHeading()
+  if (listShown.value) sidebar.value?.focusHeading()
+  else roomHeading.value?.focus({ preventScroll: true })
 }
 
 function showSelectedRoom(selectedId?: number) {
@@ -149,7 +169,9 @@ async function showRoomList() {
   showList.value = true
   await nextTick()
   // The sidebar return button stays available even when a deep-linked room is not on this page.
-  sidebar.value?.focusReturn()
+  // A new conversation has no room to return to, so there the list heading takes focus.
+  if (isRoomRoute.value) sidebar.value?.focusReturn()
+  else sidebar.value?.focusHeading()
 }
 
 function openAction(nextAction: RoomAction) {
@@ -245,7 +267,7 @@ async function handleLogout() {
 </script>
 
 <template>
-  <div class="chat" :class="{ 'chat--list': showList || (!isRoomRoute && !newConversation) }">
+  <div class="chat" :class="{ 'chat--list': listShown }">
     <ChatSidebar
       ref="sidebar"
       class="chat__sidebar"
@@ -313,7 +335,7 @@ async function handleLogout() {
           <MessageCircle :size="28" aria-hidden="true" />
           <h2 role="alert">{{ detailError }}</h2>
           <div class="chat__state-actions">
-            <BaseButton v-if="canRetryDetail" variant="secondary" @click="reloadDetail += 1">
+            <BaseButton v-if="canRetryDetail" variant="secondary" @click="retryDetail">
               다시 시도
             </BaseButton>
             <RouterLink :to="{ name: 'chat' }">상담 목록으로</RouterLink>

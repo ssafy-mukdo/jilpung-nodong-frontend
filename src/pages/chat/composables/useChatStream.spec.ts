@@ -8,7 +8,7 @@ import { createChatRoom } from '@/api/chatRoomApi'
 import { useAuthStore } from '@/stores/authStore'
 import { useChatRoomStore } from '@/stores/chatRoomStore'
 import type { ChatMessageCursorPage } from '@/types/chatMessage'
-import { clearDrafts, readSubmission } from '../drafts'
+import { clearDrafts, readSubmission } from '@/stores/chatDrafts'
 import { useChatStream } from './useChatStream'
 
 vi.mock('@/api/chatStreamApi', () => ({ streamChatMessage: vi.fn() }))
