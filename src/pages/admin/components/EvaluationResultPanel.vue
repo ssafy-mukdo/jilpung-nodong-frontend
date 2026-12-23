@@ -10,6 +10,8 @@ import type {
   EvaluationStatus,
 } from '@/types/adminEvaluation'
 import {
+  changeLabel,
+  costOutcome,
   costRoleLabel,
   decisionLabel,
   errorCodeLabel,
@@ -20,7 +22,6 @@ import {
   formatKstDateTime,
   formatLatency,
   formatModelTokens,
-  formatReductionPct,
   formatScore,
   formatSimilarity,
   formatUsdPer1000,
@@ -76,28 +77,18 @@ const arrowPair = (before: string, after: string) => ({
   shown: `${unbroken(before)}\u00a0→ ${unbroken(after)}`,
   spoken: `${before}에서 ${after}${after.endsWith('미만') ? '으로' : '로'}`,
 })
-const NO_CHANGE = '변동 없음'
-const changeLabel = (rate: number, words: { down: string; up: string }) =>
-  rate === 0 ? NO_CHANGE : formatReductionPct(rate, words)
 // 일부 모델을 빼고 더한 총합에는 그 사실을 붙인다.
 const summaryTotal = ({ cost }: EvaluationResult) =>
   cost?.hasUnpricedModel && cost.totalCostUsd != null
     ? `${formatUsdPer1000(cost.totalCostUsd)} (일부만 반영)`
     : formatUsdPer1000(cost?.totalCostUsd)
-// 절감액과 절감률은 서버가 계산한 값만 쓰고 다시 계산하지 않는다.
 const costSummary = computed(() => {
   if (!props.detail) return null
   const { baseline, optimized, comparison } = props.detail
-  const before = baseline.cost?.totalCostUsd
-  const after = optimized.cost?.totalCostUsd
-  const saved = comparison?.costSavedUsd
-  const rate = comparison?.costReductionPct
   const noCost = baseline.cost == null && optimized.cost == null
   const unpriced = Boolean(baseline.cost?.hasUnpricedModel || optimized.cost?.hasUnpricedModel)
-  // 계산하지 못한 모델이 있으면 비교 값이 와도 절감률이 부풀려질 수 있어 비교하지 않는다.
-  const missing = before == null || after == null || saved == null || rate == null
-  // 유한하지 않은 비율은 표시할 수 없으므로 비교 불가로 둔다.
-  if (unpriced || missing || !Number.isFinite(rate)) {
+  const { kind, label } = costOutcome(props.detail)
+  if (kind === 'unavailable') {
     return {
       change: null,
       // 빈 문자열이면 비용 정보가 아예 없는 응답이다.
@@ -107,14 +98,18 @@ const costSummary = computed(() => {
       unpriced,
     }
   }
-  const label = saved ? changeLabel(rate, { down: '절감', up: '증가' }) : NO_CHANGE
-  const unchanged = label === NO_CHANGE
   return {
     change: {
-      ...arrowPair(formatUsdPer1000(before), formatUsdPer1000(after)),
+      ...arrowPair(
+        formatUsdPer1000(baseline.cost?.totalCostUsd),
+        formatUsdPer1000(optimized.cost?.totalCostUsd),
+      ),
       label,
-      increased: !unchanged && rate < 0,
-      note: unchanged ? '1,000건당 기준' : `1,000건당 기준, ${formatCostSaved(saved)}`,
+      increased: kind === 'loss',
+      note:
+        kind === 'same'
+          ? '1,000건당 기준'
+          : `1,000건당 기준, ${formatCostSaved(comparison?.costSavedUsd)}`,
     },
     totals: '',
     unpriced,

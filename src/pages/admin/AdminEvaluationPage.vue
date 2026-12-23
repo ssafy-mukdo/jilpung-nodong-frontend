@@ -8,17 +8,11 @@ import { useKeepFocus } from '@/composables/useKeepFocus'
 import {
   EVALUATION_CONTENT_MAX_LENGTH,
   type AdminEvaluationProvider,
-  type EvaluationStatus,
 } from '@/types/adminEvaluation'
 import AdminSidebar from './components/AdminSidebar.vue'
 import EvaluationResultPanel from './components/EvaluationResultPanel.vue'
 import { useAdminEvaluation } from './composables/useAdminEvaluation'
-import {
-  evaluationStatusLabel,
-  formatCount,
-  formatKstDateTime,
-  responseTypeLabel,
-} from './data/evaluationFormat'
+import { formatCount, formatKstDateTime, responseTypeLabel } from './data/evaluationFormat'
 
 // 값을 주지 않으면 실제 API를 조회한다. 개발용 미리보기만 mock을 넘긴다.
 const props = defineProps<{
@@ -56,6 +50,7 @@ const {
   retryHistory,
   openDetail,
   closeDetail,
+  costOf,
 } = useAdminEvaluation({ provider: props.provider, listRooms: props.listRooms })
 const heading = useTemplateRef<globalThis.HTMLElement>('heading')
 onMounted(() => heading.value?.focus({ preventScroll: true }))
@@ -125,7 +120,6 @@ const contentDescribedBy = computed(() =>
     .filter(Boolean)
     .join(' '),
 )
-const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowerCase()}`
 </script>
 
 <template>
@@ -231,8 +225,8 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
             <thead>
               <tr>
                 <th scope="col">실행 시각 (KST)</th>
+                <th scope="col">비용 결과</th>
                 <th scope="col">질문</th>
-                <th scope="col">상태</th>
                 <th scope="col">개선 방식 응답 경로</th>
               </tr>
             </thead>
@@ -243,6 +237,11 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
                 :class="{ 'is-selected': row.evaluationId === selectedId }"
               >
                 <td class="eval-history__time">{{ formatKstDateTime(row.createdAt) }}</td>
+                <td>
+                  <span class="admin-status" :class="`admin-status--${costOf(row).kind}`">{{
+                    costOf(row).label
+                  }}</span>
+                </td>
                 <th scope="row">
                   <button
                     type="button"
@@ -254,11 +253,6 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
                     {{ row.content }}
                   </button>
                 </th>
-                <td>
-                  <span class="admin-status" :class="statusClass(row.status)">{{
-                    evaluationStatusLabel(row.status)
-                  }}</span>
-                </td>
                 <td>{{ responseTypeLabel(row.optimizedResponseType) }}</td>
               </tr>
             </tbody>
@@ -508,11 +502,14 @@ textarea {
   color: var(--text-secondary);
   background: var(--sidebar);
   white-space: nowrap;
-  &--success {
+  // 확인 중이 결과로 바뀌어도 열 폭이 흔들리지 않게 한다.
+  min-inline-size: 8.5em;
+  text-align: center;
+  &--saved {
     color: var(--selected-text);
     background: var(--selected);
   }
-  &--failed {
+  &--loss {
     color: var(--danger);
     background: #f7e8e8;
   }

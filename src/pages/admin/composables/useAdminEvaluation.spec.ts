@@ -6,16 +6,17 @@ import type {
   AdminEvaluationProvider,
   EvaluationDetail,
   EvaluationPage,
+  EvaluationStatus,
   EvaluationSummary,
 } from '@/types/adminEvaluation'
 import { useAdminEvaluation } from './useAdminEvaluation'
 
 const createdAt = '2026-12-22T03:00:00Z'
-const rowOf = (evaluationId: string): EvaluationSummary => ({
+const rowOf = (evaluationId: string, status: EvaluationStatus = 'SUCCESS'): EvaluationSummary => ({
   evaluationId,
   createdAt,
   content: '질문',
-  status: 'SUCCESS',
+  status,
   optimizedResponseType: 'FAQ',
 })
 const detailOf = (evaluationId: string) =>
@@ -24,10 +25,16 @@ const detailOf = (evaluationId: string) =>
     createdAt,
     content: '질문',
     status: 'SUCCESS',
-    optimized: { responseType: 'FAQ' },
+    baseline: { cost: { totalCostUsd: 0.002 } },
+    optimized: { responseType: 'FAQ', cost: { totalCostUsd: 0.001 } },
+    comparison: { costSavedUsd: 0.001, costReductionPct: 50 },
   }) as EvaluationDetail
-const pageOf = (ids: string[], nextCursor: string | null = null): EvaluationPage => ({
-  content: ids.map(rowOf),
+const pageOf = (
+  ids: string[],
+  nextCursor: string | null = null,
+  status?: EvaluationStatus,
+): EvaluationPage => ({
+  content: ids.map((id) => rowOf(id, status)),
   hasNext: nextCursor !== null,
   nextCursor,
 })
@@ -69,6 +76,28 @@ function createFakes() {
     },
     listRooms: vi.fn<typeof listChatRooms>(async () => roomPage([7])),
   }
+}
+
+// 일부 실패 행은 비용을 채우지 않아 상세 요청이 행을 열 때만 나간다.
+function partialFakes() {
+  const fakes = createFakes()
+  fakes.provider.list.mockResolvedValue(pageOf(['a', 'b'], null, 'PARTIAL'))
+  return fakes
+}
+
+// 상세 응답을 손으로 넘긴다. 실제 요청처럼 취소하면 거절한다.
+function holdDetails(fakes: ReturnType<typeof createFakes>) {
+  const pending: (ReturnType<typeof deferred<EvaluationDetail>> & {
+    id: string
+    signal: AbortSignal
+  })[] = []
+  fakes.provider.detail.mockImplementation((id, signal) => {
+    const request = deferred<EvaluationDetail>()
+    signal!.addEventListener('abort', () => request.reject(new CanceledError()))
+    pending.push({ ...request, id, signal: signal! })
+    return request.promise
+  })
+  return pending
 }
 
 describe('useAdminEvaluation', () => {
@@ -427,9 +456,10 @@ describe('useAdminEvaluation', () => {
   })
 
   it('이력을 열면 패널을 열고 저장된 상세만 조회하며 비교는 실행하지 않는다', async () => {
-    const { demo, provider } = await ready()
+    const { demo, provider } = await ready(partialFakes())
     expect(demo.resultOpen.value).toBe(false)
     await demo.openDetail('a')
+    expect(provider.detail).toHaveBeenCalledTimes(1)
     expect(provider.detail.mock.calls[0]![0]).toBe('a')
     expect(demo.detail.value?.evaluationId).toBe('a')
     expect(demo.resultOpen.value).toBe(true)
@@ -443,7 +473,7 @@ describe('useAdminEvaluation', () => {
   })
 
   it('받기 전에 패널을 열어 이전 결과를 비우고, 닫으면 조회를 취소한다', async () => {
-    const { demo, provider } = await ready()
+    const { demo, provider } = await ready(partialFakes())
     provider.detail.mockRejectedValueOnce(httpError(500))
     await demo.openDetail('a')
     await demo.openDetail('a')
@@ -470,7 +500,7 @@ describe('useAdminEvaluation', () => {
   })
 
   it('연달아 고르면 이전 요청을 취소하고 마지막 선택만 반영한다', async () => {
-    const fakes = createFakes()
+    const fakes = partialFakes()
     const first = deferred<EvaluationDetail>()
     const second = deferred<EvaluationDetail>()
     fakes.provider.detail.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
@@ -488,7 +518,7 @@ describe('useAdminEvaluation', () => {
   })
 
   it('상세의 EVALUATION_NOT_FOUND는 패널에 안내만 남기고 목록을 새로 불러온다', async () => {
-    const { demo, provider } = await ready()
+    const { demo, provider } = await ready(partialFakes())
     await demo.openDetail('a')
     provider.detail.mockRejectedValueOnce(httpError(404, { errorCode: 'EVALUATION_NOT_FOUND' }))
     await demo.openDetail('b')
@@ -500,6 +530,9 @@ describe('useAdminEvaluation', () => {
     expect(demo.detailRetryable.value).toBe(false)
     expect(demo.detailLoading.value).toBe(false)
     expect(provider.list).toHaveBeenCalledTimes(2)
+    // 자동으로 다시 받은 뒤에도 받아 둔 상세는 남는다.
+    await demo.openDetail('a')
+    expect(provider.detail).toHaveBeenCalledTimes(2)
   })
 
   it.each([
@@ -510,7 +543,7 @@ describe('useAdminEvaluation', () => {
   ])(
     '상세의 %i 응답은 이전 결과를 남기지 않는다',
     async (status, forbidden, message, retryable) => {
-      const { demo, provider } = await ready()
+      const { demo, provider } = await ready(partialFakes())
       await demo.openDetail('a')
       provider.detail.mockRejectedValueOnce(httpError(status))
       await demo.openDetail('b')
@@ -526,7 +559,7 @@ describe('useAdminEvaluation', () => {
   )
 
   it('비교를 시작하면 이전 상세 오류를 지운다', async () => {
-    const { demo, provider } = await ready()
+    const { demo, provider } = await ready(partialFakes())
     provider.detail.mockRejectedValueOnce(httpError(500))
     await demo.openDetail('a')
     expect(demo.detailError.value).not.toBe('')
@@ -539,7 +572,7 @@ describe('useAdminEvaluation', () => {
   })
 
   it('비교를 실행하면 조회 중인 상세를 버리고 실행 중에는 이력을 열지 않는다', async () => {
-    const fakes = createFakes()
+    const fakes = partialFakes()
     const oldDetail = deferred<EvaluationDetail>()
     const run = deferred<EvaluationDetail>()
     fakes.provider.detail.mockReturnValueOnce(oldDetail.promise)
@@ -565,7 +598,7 @@ describe('useAdminEvaluation', () => {
     const page = deferred<EvaluationPage>()
     const detail = deferred<EvaluationDetail>()
     const run = deferred<EvaluationDetail>()
-    const { demo, provider } = await ready()
+    const { demo, provider } = await ready(partialFakes())
     provider.list.mockReturnValueOnce(page.promise)
     provider.detail.mockReturnValueOnce(detail.promise)
     provider.compare.mockReturnValueOnce(run.promise)
@@ -604,10 +637,193 @@ describe('useAdminEvaluation', () => {
   })
 
   it('화면을 벗어나면 조회 중인 상세 요청도 취소한다', async () => {
-    const { demo, provider } = await ready()
+    const { demo, provider } = await ready(partialFakes())
     provider.detail.mockReturnValueOnce(deferred<EvaluationDetail>().promise)
     void demo.openDetail('a')
     scopes.at(-1)!.stop()
     expect(provider.detail.mock.calls[0]![1]!.aborted).toBe(true)
+  })
+
+  describe('비용 결과', () => {
+    const many = ['a', 'b', 'c', 'd', 'e', 'f']
+    const labels = (demo: ReturnType<typeof useAdminEvaluation>) =>
+      demo.history.value.map((row) => demo.costOf(row).label)
+    const idsOf = (pending: ReturnType<typeof holdDetails>) => pending.map(({ id }) => id)
+
+    it('불러온 성공 행만 동시에 4건씩 조회해 채우고 나머지는 사유를 적는다', async () => {
+      const fakes = createFakes()
+      fakes.provider.list.mockResolvedValue({
+        content: [...many.map((id) => rowOf(id)), rowOf('p', 'PARTIAL'), rowOf('x', 'FAILED')],
+        hasNext: false,
+        nextCursor: null,
+      })
+      const pending = holdDetails(fakes)
+      const { demo } = create(fakes)
+      await flush()
+      expect(idsOf(pending)).toEqual(['a', 'b', 'c', 'd'])
+      const waiting = many.map(() => '확인 중')
+      expect(labels(demo)).toEqual([...waiting, '일부 실패', '실행 실패'])
+
+      pending[1]!.resolve(detailOf('b'))
+      await flush()
+      expect(idsOf(pending)).toEqual(['a', 'b', 'c', 'd', 'e'])
+      expect(demo.costOf(demo.history.value[1]!)).toEqual({ kind: 'saved', label: '50% 절감' })
+
+      pending.forEach(({ id, resolve }) => resolve(detailOf(id)))
+      await flush()
+      pending.forEach(({ id, resolve }) => resolve(detailOf(id)))
+      await flush()
+      expect(idsOf(pending)).toEqual(many)
+      const filled = many.map(() => '50% 절감')
+      expect(labels(demo)).toEqual([...filled, '일부 실패', '실행 실패'])
+    })
+
+    it.each<[string, unknown]>([
+      ['500', httpError(500)],
+      ['이력 없음', httpError(404, { errorCode: 'EVALUATION_NOT_FOUND' })],
+    ])('조회 실패(%s)는 확인 실패로 두고 다시 조회하지 않는다', async (_name, error) => {
+      const fakes = createFakes()
+      fakes.provider.detail.mockRejectedValueOnce(error)
+      const { demo, provider } = await ready(fakes)
+      expect(labels(demo)).toEqual(['확인 실패', '50% 절감'])
+      expect(demo.forbidden.value).toBe(false)
+      expect(provider.list).toHaveBeenCalledTimes(1)
+
+      await demo.compare()
+      await flush()
+      expect(provider.detail).toHaveBeenCalledTimes(2)
+    })
+
+    it('403이면 남은 조회를 멈추고 권한 없음으로 바꾼다', async () => {
+      const fakes = createFakes()
+      fakes.provider.list.mockResolvedValue(pageOf(many))
+      const pending = holdDetails(fakes)
+      const { demo } = create(fakes)
+      await flush()
+      pending[0]!.reject(httpError(403))
+      await flush()
+      expect(demo.forbidden.value).toBe(true)
+      expect(pending).toHaveLength(4)
+      expect(pending.slice(1).map(({ signal }) => signal.aborted)).toEqual([true, true, true])
+      expect(labels(demo)).not.toContain('확인 실패')
+    })
+
+    it('새로고침하면 진행 중인 조회를 취소하고 받은 값을 비워 다시 조회한다', async () => {
+      const fakes = createFakes()
+      const pending = holdDetails(fakes)
+      const { demo } = await ready(fakes)
+      pending[0]!.resolve(detailOf('a'))
+      await flush()
+      expect(labels(demo)).toEqual(['50% 절감', '확인 중'])
+
+      const refreshing = demo.refreshHistory()
+      expect(pending[1]!.signal.aborted).toBe(true)
+      expect(labels(demo)).toEqual(['확인 중', '확인 중'])
+      await refreshing
+      await flush()
+      expect(idsOf(pending)).toEqual(['a', 'b', 'a', 'b'])
+      expect(labels(demo)).toEqual(['확인 중', '확인 중'])
+    })
+
+    it('새로고침이 실패해도 남은 행의 비용은 다시 채운다', async () => {
+      const { demo, provider } = await ready()
+      provider.list.mockRejectedValueOnce(httpError(500))
+      await demo.refreshHistory()
+      await flush()
+      expect(provider.detail.mock.calls.map(([id]) => id)).toEqual(['a', 'b', 'a', 'b'])
+      expect(labels(demo)).toEqual(['50% 절감', '50% 절감'])
+    })
+
+    it('비교 뒤의 자동 갱신은 받은 행을 다시 조회하지 않고 비교 결과는 바로 채운다', async () => {
+      const { demo, provider } = await ready()
+      provider.list.mockResolvedValueOnce(pageOf(['run', 'a', 'b']))
+      await demo.compare()
+      expect(labels(demo)).toEqual(['50% 절감', '50% 절감', '50% 절감'])
+      await flush()
+      expect(provider.detail.mock.calls.map(([id]) => id)).toEqual(['a', 'b'])
+    })
+
+    it('더보기로 받은 행만 추가로 조회한다', async () => {
+      const fakes = createFakes()
+      fakes.provider.list.mockResolvedValueOnce(pageOf(['a', 'b'], 'next'))
+      const { demo, provider } = await ready(fakes)
+      provider.list.mockResolvedValueOnce(pageOf(['b', 'c']))
+      await demo.loadMoreHistory()
+      await flush()
+      expect(provider.detail.mock.calls.map(([id]) => id)).toEqual(['a', 'b', 'c'])
+    })
+
+    it('받아 둔 상세가 있는 행은 요청 없이 바로 연다', async () => {
+      const { demo, provider } = await ready()
+      void demo.openDetail('b')
+      expect(demo.detail.value).toEqual(detailOf('b'))
+      expect(demo.detailLoading.value).toBe(false)
+      expect(demo.resultOpen.value).toBe(true)
+      expect(demo.selectedId.value).toBe('b')
+      expect(provider.detail).toHaveBeenCalledTimes(2)
+    })
+
+    it('조회 중인 행을 열면 새 요청 없이 그 응답을 기다린다', async () => {
+      const fakes = createFakes()
+      const pending = holdDetails(fakes)
+      const { demo } = await ready(fakes)
+      const opening = demo.openDetail('a')
+      expect(demo.detailLoading.value).toBe(true)
+      expect(pending).toHaveLength(2)
+      pending[0]!.resolve(detailOf('a'))
+      await opening
+      expect(demo.detail.value).toEqual(detailOf('a'))
+      expect(demo.detailLoading.value).toBe(false)
+      expect(pending).toHaveLength(2)
+    })
+
+    it('기다리던 조회가 새로고침으로 취소되면 열린 패널은 다시 요청한다', async () => {
+      const fakes = createFakes()
+      const pending = holdDetails(fakes)
+      const { demo } = await ready(fakes)
+      const opening = demo.openDetail('a')
+      void demo.refreshHistory()
+      await flush()
+      const retried = pending.filter(({ id, signal }) => id === 'a' && !signal.aborted)
+      expect(retried).toHaveLength(1)
+      retried[0]!.resolve(detailOf('a'))
+      await opening
+      await flush()
+      expect(demo.detail.value).toEqual(detailOf('a'))
+      expect(demo.detailError.value).toBe('')
+      expect(demo.detailLoading.value).toBe(false)
+      expect(labels(demo)[0]).toBe('50% 절감')
+    })
+
+    it('행을 열어 받던 요청을 닫아 취소해도 비용 조회는 다시 받아 채운다', async () => {
+      const fakes = createFakes()
+      fakes.provider.list.mockResolvedValue(pageOf(many.slice(0, 5)))
+      const pending = holdDetails(fakes)
+      const { demo } = await ready(fakes)
+      void demo.openDetail('e')
+      pending[0]!.resolve(detailOf('a'))
+      await flush()
+      expect(idsOf(pending)).toEqual(['a', 'b', 'c', 'd', 'e'])
+
+      demo.closeDetail()
+      await flush()
+      expect(idsOf(pending)).toEqual(['a', 'b', 'c', 'd', 'e', 'e'])
+      expect(pending[5]!.signal.aborted).toBe(false)
+      pending[5]!.resolve(detailOf('e'))
+      await flush()
+      expect(labels(demo)[4]).toBe('50% 절감')
+      expect(demo.resultOpen.value).toBe(false)
+    })
+
+    it('화면을 벗어나면 진행 중인 조회를 취소하고 더 보내지 않는다', async () => {
+      const fakes = createFakes()
+      fakes.provider.list.mockResolvedValue(pageOf(many))
+      const pending = holdDetails(fakes)
+      create(fakes)
+      await flush()
+      scopes.at(-1)!.stop()
+      await flush()
+      expect(pending.map(({ signal }) => signal.aborted)).toEqual([true, true, true, true])
+    })
   })
 })

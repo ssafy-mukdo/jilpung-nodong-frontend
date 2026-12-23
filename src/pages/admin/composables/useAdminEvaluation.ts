@@ -1,7 +1,8 @@
 import { isAxiosError, isCancel } from 'axios'
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowReactive, watch } from 'vue'
 import { adminEvaluationApi } from '@/api/adminEvaluationApi'
 import { listChatRooms } from '@/api/chatRoomApi'
+import { costOutcome } from '../data/evaluationFormat'
 import {
   EVALUATION_CONTENT_MAX_LENGTH,
   type AdminEvaluationProvider,
@@ -11,6 +12,9 @@ import {
 import type { ErrorResponse } from '@/types/api'
 
 const PAGE_SIZE = 20
+const COST_CONCURRENCY = 4
+// 비교가 끝나지 않은 행은 조회하지 않고 상태를 그대로 보여준다.
+const UNCOMPARED = { PARTIAL: '일부 실패', FAILED: '실행 실패' }
 const START_FAILED = '비교를 시작하지 못했습니다. 다시 실행해 주세요.'
 
 export function useAdminEvaluation(
@@ -63,11 +67,70 @@ export function useAdminEvaluation(
   let detailController = new AbortController()
   let compareController = new AbortController()
   let disposed = false
+  // 이력 표의 비용 결과는 상세에만 있어 받은 상세를 모아 둔다.
+  const details = shallowReactive(new Map<string, EvaluationDetail>())
+  const failedCosts = shallowReactive(new Set<string>())
+  const filling = new Set<string>()
+  const inFlight = new Map<string, { signal: AbortSignal; request: Promise<EvaluationDetail> }>()
+  let costController = new AbortController()
 
   const statusOf = (error: unknown) => (isAxiosError(error) ? error.response?.status : undefined)
   // 배포 전 404처럼 본문이 ErrorResponse가 아닐 수 있다.
   const errorCodeOf = (error: unknown) =>
     isAxiosError<ErrorResponse>(error) ? error.response?.data?.errorCode : undefined
+
+  // 비용 채우기와 행 열기가 같은 상세를 겹쳐 요청하지 않게 한다.
+  function fetchDetail(evaluationId: string, signal: AbortSignal): Promise<EvaluationDetail> {
+    const pending = inFlight.get(evaluationId)
+    if (pending && !pending.signal.aborted) {
+      return pending.request.catch((error) => {
+        // 먼저 보낸 쪽이 취소해서 실패했으면 내 신호로 다시 보낸다.
+        if (!pending.signal.aborted || signal.aborted) throw error
+        return fetchDetail(evaluationId, signal)
+      })
+    }
+    const request = provider.detail(evaluationId, signal)
+    const entry = { signal, request }
+    const release = () => {
+      if (inFlight.get(evaluationId) === entry) inFlight.delete(evaluationId)
+    }
+    inFlight.set(evaluationId, entry)
+    void request.then(release, release)
+    return request
+  }
+  function fillCosts() {
+    if (disposed || forbidden.value) return
+    for (const { evaluationId, status } of history.value) {
+      if (filling.size >= COST_CONCURRENCY) return
+      if (status !== 'SUCCESS' || filling.has(evaluationId)) continue
+      if (!details.has(evaluationId) && !failedCosts.has(evaluationId)) void fillCost(evaluationId)
+    }
+  }
+  async function fillCost(evaluationId: string) {
+    const { signal } = costController
+    filling.add(evaluationId)
+    try {
+      const result = await fetchDetail(evaluationId, signal)
+      if (signal.aborted) return
+      details.set(evaluationId, result)
+    } catch (error) {
+      if (signal.aborted) return
+      if (statusOf(error) === 403) {
+        forbidden.value = true
+        costController.abort()
+        return
+      }
+      failedCosts.add(evaluationId)
+    }
+    filling.delete(evaluationId)
+    fillCosts()
+  }
+  function costOf({ evaluationId, status }: EvaluationSummary) {
+    if (status !== 'SUCCESS') return { kind: 'none', label: UNCOMPARED[status] ?? status }
+    const cached = details.get(evaluationId)
+    if (cached) return costOutcome(cached)
+    return { kind: 'none', label: failedCosts.has(evaluationId) ? '확인 실패' : '확인 중' }
+  }
 
   async function loadHistory(append = false) {
     if (
@@ -111,10 +174,17 @@ export function useAdminEvaluation(
       if (version === historyVersion && !disposed) {
         historyLoading.value = false
         historyLoadingMore.value = false
+        fillCosts()
       }
     }
   }
   function refreshHistory() {
+    // 단가는 조회 시점 설정을 따르므로 직접 새로고침하면 비용도 다시 받는다.
+    costController.abort()
+    costController = new AbortController()
+    filling.clear()
+    details.clear()
+    failedCosts.clear()
     return loadHistory()
   }
   function loadMoreHistory() {
@@ -142,12 +212,17 @@ export function useAdminEvaluation(
     detailController = new AbortController()
     resultOpen.value = true
     selectedId.value = evaluationId
-    detail.value = null
+    const cached = details.get(evaluationId)
+    detail.value = cached ?? null
     detailError.value = ''
     detailRetryable.value = false
+    if (cached) return
     detailLoading.value = true
+    const { signal: costs } = costController
     try {
-      const result = await provider.detail(evaluationId, detailController.signal)
+      const result = await fetchDetail(evaluationId, detailController.signal)
+      // 새로고침 전에 보낸 응답은 모아 두지 않는다.
+      if (!costs.aborted) details.set(evaluationId, result)
       if (version !== detailVersion || disposed) return
       detail.value = result
     } catch (error) {
@@ -156,7 +231,7 @@ export function useAdminEvaluation(
       if (status === 404 && errorCodeOf(error) === 'EVALUATION_NOT_FOUND') {
         selectedId.value = null
         detailError.value = '이력을 찾을 수 없습니다. 이력 목록을 다시 불러옵니다.'
-        void refreshHistory()
+        void loadHistory()
       } else if (status === 403) forbidden.value = true
       else {
         detailError.value = '저장된 결과를 불러오지 못했습니다. 다시 시도해 주세요.'
@@ -231,6 +306,7 @@ export function useAdminEvaluation(
       // 서버에 저장됐을 수 있으므로 실패해도 다시 보내지 않는다.
       const result = await provider.compare({ roomId, content: question }, compareController.signal)
       if (disposed) return
+      details.set(result.evaluationId, result)
       detail.value = result
       resultOpen.value = true
       selectedId.value = result.evaluationId
@@ -247,7 +323,7 @@ export function useAdminEvaluation(
         },
         ...history.value.filter((row) => row.evaluationId !== evaluationId),
       ]
-      void refreshHistory()
+      void loadHistory()
     } catch (error) {
       if (!disposed) showCompareError(error)
     } finally {
@@ -270,8 +346,9 @@ export function useAdminEvaluation(
     historyController.abort()
     detailController.abort()
     compareController.abort()
+    costController.abort()
   })
-  void refreshHistory()
+  void loadHistory()
   return {
     content,
     contentLength,
@@ -300,5 +377,6 @@ export function useAdminEvaluation(
     retryHistory,
     openDetail,
     closeDetail,
+    costOf,
   }
 }

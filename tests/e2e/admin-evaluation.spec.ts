@@ -39,6 +39,9 @@ const LIST = 'GET /api/v1/admin/evaluations'
 const COMPARE = 'POST /api/v1/admin/evaluations/compare'
 const detailKey = (evaluationId: string) => `${LIST}/${evaluationId}`
 const DETAIL = detailKey(faqDetail.evaluationId)
+// 일부 실패 행은 비용을 미리 조회하지 않아 상세 요청이 행을 열 때만 나간다.
+const PARTIAL_DETAIL = detailKey(olderRow.evaluationId)
+const olderDetail = { ...partialDetail, evaluationId: olderRow.evaluationId }
 
 const BASELINE = '기준 방식 (Baseline)'
 const OPTIMIZED = '개선 방식 (Optimized)'
@@ -55,7 +58,10 @@ async function mockApi(
     [ROOMS]: reply(roomsPage),
     [LIST]: reply(historyPage),
     [COMPARE]: reply(faqDetail),
+    // 성공한 이력 행은 화면이 비용을 채우려고 상세를 조회한다.
     [DETAIL]: reply(faqDetail),
+    [detailKey(a01Detail.evaluationId)]: reply(a01Detail),
+    [detailKey(c01Detail.evaluationId)]: reply(c01Detail),
   }
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request()
@@ -98,6 +104,7 @@ const comparisonSummary = (page: Page) =>
   page.getByRole('region', { name: '비교 요약', exact: true })
 const historyTable = (page: Page) => page.getByRole('table', { name: '내 비교 이력', exact: true })
 const historyButtons = (page: Page) => historyTable(page).getByRole('button')
+const costBadges = (page: Page) => historyTable(page).locator('.admin-status')
 const value = (scope: Locator, term: string) =>
   scope
     .locator('dt', { hasText: new RegExp(`^${term.replace(/[()]/g, '\\$&')}$`) })
@@ -356,12 +363,12 @@ test('측정하지 못한 토큰과 실제 0을 구분해 보여준다', async (
   ).toBeVisible()
 })
 
-test('음수 비교 수치는 증가로 보여준다', async ({ page }) => {
+test('음수 비교 수치는 비용은 손해, 응답 시간은 증가로 보여준다', async ({ page }) => {
   await mockApi(page, { handlers: { [COMPARE]: reply(increasedDetail) } })
   await open(page)
   await run(page)
-  await expect(change(page, '비용')).toHaveText(['$0.39 → $0.41', '$0.39에서 $0.41로', '5.4% 증가'])
-  await expect(costSummary(page).nth(1)).toHaveText('1,000건당 기준, $0.02 증가')
+  await expect(change(page, '비용')).toHaveText(['$0.39 → $0.41', '$0.39에서 $0.41로', '5.4% 손해'])
+  await expect(costSummary(page).nth(1)).toHaveText('1,000건당 기준, $0.02 손해')
   await expect(costFigure(page)).toHaveClass(/eval-summary__saved--increased/)
   await expect(value(comparisonSummary(page), '비용').locator('.eval-summary__totals')).toHaveCount(
     0,
@@ -491,7 +498,7 @@ test('비용을 계산하지 못한 모델이 있으면 비교 불가와 모델�
     '비용을 계산하지 못한 모델이 있어 절감액을 비교하지 않습니다.',
     '1,000건당 금액: 기준 방식 $0.39, 개선 방식 $0.01 미만 (일부만 반영)',
   ])
-  await expect(value(comparisonSummary(page), '비용')).not.toContainText(/→|\d (절감|증가)|%/)
+  await expect(value(comparisonSummary(page), '비용')).not.toContainText(/→|\d (절감|손해|증가)|%/)
   const baseline = card(page, BASELINE)
   await expect(costTotal(baseline)).toHaveText('$0.39')
   await expect(costRow(baseline, '답변 생성')).toHaveText([
@@ -608,9 +615,13 @@ test('이력 더 보기는 받은 커서를 그대로 보내고 행을 이어 �
   ])
 })
 
-test('이력 행을 선택하면 저장된 상세만 조회하고 비교는 실행하지 않는다', async ({ page }) => {
+test('비용을 받아 둔 이력 행은 다시 조회하지 않고 열며 비교는 실행하지 않는다', async ({
+  page,
+}) => {
   const api = await mockApi(page)
   await open(page)
+  await expect(costBadges(page).first()).toHaveText('94.6% 절감')
+  expect(api.of(DETAIL)).toHaveLength(1)
   const row = historyButtons(page).first()
   await row.click()
   await expect(resultPanel(page)).toBeVisible()
@@ -626,18 +637,159 @@ test('이력 행을 선택하면 저장된 상세만 조회하고 비교는 실�
   expect(api.unexpected).toEqual([])
 })
 
-async function openSpecHistory(page: Page) {
+// 비용 결과가 서로 다른 성공 행이다. 첫 값이 질문이자 행 이름이다.
+const costCases = [
+  ['절감 질문', faqDetail, '94.6% 절감'],
+  ['손해 질문', increasedDetail, '5.4% 손해'],
+  [
+    '변동 없음 질문',
+    {
+      ...faqDetail,
+      comparison: { ...faqDetail.comparison, costSavedUsd: 0, costReductionPct: 0 },
+    },
+    '변동 없음',
+  ],
+  ['비교 불가 질문', unpricedDetail, '비교 불가'],
+  ['확인 실패 질문', null, '확인 실패'],
+] as const
+
+test('이력 표는 비용 결과를 색과 문구로 구분하고 새로고침하면 다시 조회한다', async ({ page }) => {
+  const failedRow = secondHistoryPage.content[0]!
+  const rows = costCases.map(([content], index) => ({
+    ...historyPage.content[0]!,
+    evaluationId: `00000000-0000-4000-8000-00000000000${index}`,
+    content,
+  }))
+  const details = Object.fromEntries(
+    costCases.map(([, detail], index) => [
+      detailKey(rows[index]!.evaluationId),
+      detail ? reply({ ...detail, evaluationId: rows[index]!.evaluationId }) : refuse(500),
+    ]),
+  )
+  const content = [...rows, olderRow, failedRow]
+  const api = await mockApi(page, {
+    handlers: { [LIST]: reply({ ...historyPage, content }), ...details },
+  })
+  await open(page)
+  await expect(historyTable(page).getByRole('columnheader')).toHaveText([
+    '실행 시각 (KST)',
+    '비용 결과',
+    '질문',
+    '개선 방식 응답 경로',
+  ])
+  const badge = (name: string) =>
+    historyTable(page)
+      .getByRole('row')
+      .filter({ has: page.getByRole('rowheader', { name, exact: true }) })
+      .locator('.admin-status')
+  for (const [name, , label] of costCases) await expect(badge(name)).toHaveText(label)
+  await expect(badge(olderRow.content)).toHaveText('일부 실패')
+  await expect(badge(failedRow.content)).toHaveText('실행 실패')
+  // 행마다 바뀌는 값이라 읽어 주는 영역에 두지 않는다.
+  await expect(
+    historyTable(page).locator(
+      'xpath=ancestor-or-self::*[@aria-live or @role="status" or @role="alert"]',
+    ),
+  ).toHaveCount(0)
+
+  // 초록은 절감, 빨강은 손해에만 쓴다.
+  const color = (name: string) =>
+    badge(name).evaluate((element) => getComputedStyle(element).backgroundColor)
+  const neutral = await color('변동 없음 질문')
+  for (const name of ['비교 불가 질문', '확인 실패 질문', olderRow.content, failedRow.content]) {
+    expect(await color(name)).toBe(neutral)
+  }
+  expect(await color('손해 질문')).toBe('rgb(247, 232, 232)')
+  expect(new Set([neutral, await color('절감 질문'), await color('손해 질문')]).size).toBe(3)
+  for (const [index] of costCases.entries()) {
+    expect(api.of(detailKey(rows[index]!.evaluationId))).toHaveLength(1)
+  }
+
+  await page.getByRole('button', { name: '새로고침', exact: true }).click()
+  for (const row of rows) {
+    await expect.poll(() => api.of(detailKey(row.evaluationId)).length).toBe(2)
+  }
+  // 일부 실패와 실행 실패 행은 조회하지 않는다.
+  expect(api.unexpected).toEqual([])
+  expect(api.of(PARTIAL_DETAIL)).toHaveLength(0)
+})
+
+test('비용을 조회하는 중인 행을 열면 같은 응답을 기다리고 열 폭은 그대로다', async ({ page }) => {
+  let pending: Route | undefined
+  const api = await mockApi(page, {
+    handlers: {
+      [DETAIL]: (route) => {
+        pending = route
+      },
+    },
+  })
+  await open(page)
+  const badge = costBadges(page).first()
+  await expect(badge).toHaveText('확인 중')
+  const column = historyTable(page).getByRole('columnheader', { name: '비용 결과', exact: true })
+  const widthOf = async (target: Locator) => (await target.boundingBox())!.width
+  // 글꼴이 늦게 도착하면 다른 열이 바뀌어 비용 열 폭도 달라진다.
+  await page.evaluate(() => document.fonts.ready)
+  const before = [await widthOf(badge), await widthOf(column)]
+
+  await historyButtons(page).first().click()
+  await expect(resultPanel(page).getByRole('status')).toHaveText('저장된 결과를 불러오는 중입니다.')
+  await pending!.fulfill({ json: success(faqDetail) })
+  await expect(card(page, BASELINE)).toBeVisible()
+  await expect(badge).toHaveText('94.6% 절감')
+  expect([await widthOf(badge), await widthOf(column)]).toEqual(before)
+  expect(api.of(DETAIL)).toHaveLength(1)
+})
+
+test('비용 조회가 403이면 권한 안내로 이동한다', async ({ page }) => {
   await mockApi(page, {
     handlers: {
       [LIST]: reply(specHistoryPage),
-      [detailKey(a01Detail.evaluationId)]: reply(a01Detail),
-      [detailKey(c01Detail.evaluationId)]: reply(c01Detail),
+      [detailKey(a01Detail.evaluationId)]: refuse(403),
+      [detailKey(c01Detail.evaluationId)]: refuse(403),
     },
   })
+  await page.goto('/admin/evaluations')
+  await expect(page).toHaveURL(/\/403$/)
+})
+
+for (const width of [900, 375]) {
+  test(`${width}px 폭에서 비용 결과는 가로로 밀지 않아도 보인다`, async ({ page }) => {
+    // 가장 긴 문구와 긴 질문으로 본다.
+    const comparison = {
+      ...increasedDetail.comparison,
+      costSavedUsd: -1e-9,
+      costReductionPct: -0.03,
+    }
+    await page.setViewportSize({ width, height: 812 })
+    await mockApi(page, {
+      handlers: {
+        [LIST]: reply(longHistoryPage),
+        [DETAIL]: reply({ ...increasedDetail, comparison }),
+      },
+    })
+    await open(page)
+    const badge = costBadges(page)
+    await expect(badge).toHaveText('0.1% 미만 손해')
+    await page.evaluate(() => document.fonts.ready)
+    const area = page.locator('.admin-table-scroll')
+    const { scrollLeft, right } = await area.evaluate((element) => ({
+      scrollLeft: element.scrollLeft,
+      right: element.getBoundingClientRect().left + element.clientLeft + element.clientWidth,
+    }))
+    expect(scrollLeft).toBe(0)
+    const box = (await badge.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(right)
+  })
+}
+
+async function openSpecHistory(page: Page) {
+  await mockApi(page, { handlers: { [LIST]: reply(specHistoryPage) } })
   await open(page)
   await expect(
     historyTable(page).getByRole('columnheader', { name: '개선 방식 응답 경로', exact: true }),
   ).toBeVisible()
+  await expect(costBadges(page)).toHaveText(['3.8% 절감', '94.5% 절감'])
 }
 
 test('A01 이력 상세는 FAQ 채택과 감소, 단축 수치를 보여준다', async ({ page }) => {
@@ -709,13 +861,13 @@ test('이력 상세를 받는 동안 닫으면 늦은 응답이 패널을 다시
   let pending: Route | undefined
   await mockApi(page, {
     handlers: {
-      [DETAIL]: (route) => {
+      [PARTIAL_DETAIL]: (route) => {
         pending = route
       },
     },
   })
   await open(page)
-  const row = historyButtons(page).first()
+  const row = historyButtons(page).last()
   await row.click()
   await expect.poll(() => pending).toBeDefined()
   const panel = resultPanel(page)
@@ -726,12 +878,12 @@ test('이력 상세를 받는 동안 닫으면 늦은 응답이 패널을 다시
   await expect(resultTitle(page)).toBeFocused()
 
   const canceled = page.waitForEvent('requestfailed', (request) =>
-    request.url().endsWith(faqDetail.evaluationId),
+    request.url().endsWith(olderRow.evaluationId),
   )
   await closeButton(page).click()
   await canceled
   // 취소된 요청이라 응답을 넣지 못할 수 있다.
-  await pending!.fulfill({ json: success(faqDetail) }).catch(() => {})
+  await pending!.fulfill({ json: success(olderDetail) }).catch(() => {})
   await expect(panel).toBeHidden()
   await expect(page.getByRole('article')).toHaveCount(0)
   await expect(row).not.toHaveAttribute('aria-current')
@@ -742,11 +894,12 @@ test('이력 상세 조회가 실패하면 패널에서 같은 이력을 다시 
   let attempts = 0
   const api = await mockApi(page, {
     handlers: {
-      [DETAIL]: (route) => (++attempts === 1 ? refuse(500)(route) : reply(faqDetail)(route)),
+      [PARTIAL_DETAIL]: (route) =>
+        ++attempts === 1 ? refuse(500)(route) : reply(olderDetail)(route),
     },
   })
   await open(page)
-  const row = historyButtons(page).first()
+  const row = historyButtons(page).last()
   await row.click()
   const panel = resultPanel(page)
   await expect(panel.getByRole('alert')).toContainText(
@@ -759,13 +912,13 @@ test('이력 상세 조회가 실패하면 패널에서 같은 이력을 다시 
   await expect(panel.getByRole('alert')).toHaveCount(0)
   await closeButton(page).click()
   await expect(row).toBeFocused()
-  expect(api.of(DETAIL)).toHaveLength(2)
+  expect(api.of(PARTIAL_DETAIL)).toHaveLength(2)
 })
 
 test('이력 상세 조회가 403이면 패널 없이 권한 안내로 이동한다', async ({ page }) => {
-  await mockApi(page, { handlers: { [DETAIL]: refuse(403) } })
+  await mockApi(page, { handlers: { [PARTIAL_DETAIL]: refuse(403) } })
   await open(page)
-  await historyButtons(page).first().click()
+  await historyButtons(page).last().click()
   await expect(page).toHaveURL(/\/403$/)
   await expect(page.locator('dialog')).toHaveCount(0)
 })

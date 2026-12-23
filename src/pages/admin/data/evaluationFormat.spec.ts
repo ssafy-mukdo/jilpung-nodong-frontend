@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest'
+import type { EvaluationDetail } from '@/types/adminEvaluation'
 import {
+  costOutcome,
   costRoleLabel,
   decisionLabel,
   errorCodeLabel,
@@ -111,16 +113,58 @@ it.each<[number | null | undefined, string]>([
   expect(formatUsdPer1000(value)).not.toMatch(/e/i)
 })
 
-it('절감액은 1,000건으로 환산해 부호를 떼고 절감과 증가를 낱말로 구분한다', () => {
+it('절감액은 1,000건으로 환산해 부호를 떼고 절감과 손해를 낱말로 구분한다', () => {
   expect(formatCostSaved(0.00037)).toBe('$0.37 절감')
-  expect(formatCostSaved(-0.000021)).toBe('$0.02 증가')
+  expect(formatCostSaved(-0.000021)).toBe('$0.02 손해')
   expect(formatCostSaved(1.2345)).toBe('$1,234.50 절감')
   expect(formatCostSaved(4e-7)).toBe('$0.01 미만 절감')
-  expect(formatCostSaved(-4e-7)).toBe('$0.01 미만 증가')
+  expect(formatCostSaved(-4e-7)).toBe('$0.01 미만 손해')
   expect(formatCostSaved(0)).toBe('$0')
   expect(formatCostSaved(-0)).toBe('$0')
   for (const value of [null, undefined, Number.NaN, Infinity, -Infinity]) {
     expect(formatCostSaved(value)).toBe('—')
+  }
+})
+
+const compared = (
+  costSavedUsd: number | null | undefined,
+  costReductionPct: number | null | undefined,
+  { before = 0.002 as number | null, after = 0.001 as number | null, unpriced = false } = {},
+) =>
+  ({
+    baseline: { cost: { totalCostUsd: before, hasUnpricedModel: false } },
+    optimized: { cost: { totalCostUsd: after, hasUnpricedModel: unpriced } },
+    comparison: { costSavedUsd, costReductionPct },
+  }) as EvaluationDetail
+
+it.each<[number, number, string, string]>([
+  [0.00037, 94.62915601023018, 'saved', '94.6% 절감'],
+  [-0.000021, -5.370843989769821, 'loss', '5.4% 손해'],
+  [1e-9, 0.03, 'saved', '0.1% 미만 절감'],
+  [-1e-9, -0.03, 'loss', '0.1% 미만 손해'],
+  [0, 0, 'same', '변동 없음'],
+  [0, 12, 'same', '변동 없음'],
+  [0.001, 0, 'same', '변동 없음'],
+])('절감액 %s, 비율 %s의 비용 결과는 %s(%s)다', (saved, rate, kind, label) => {
+  expect(costOutcome(compared(saved, rate))).toEqual({ kind, label })
+})
+
+it('비용을 비교할 값이 모자라거나 계산하지 못한 모델이 있으면 비교 불가다', () => {
+  const unavailable = { kind: 'unavailable', label: '비교 불가' }
+  for (const detail of [
+    compared(null, 50),
+    compared(undefined, 50),
+    compared(0.001, null),
+    compared(0.001, undefined),
+    compared(0.001, Number.NaN),
+    compared(0.001, Infinity),
+    compared(0.001, 50, { before: null }),
+    compared(0.001, 50, { after: null }),
+    compared(0.001, 50, { unpriced: true }),
+    { ...compared(0.001, 50), baseline: {} } as EvaluationDetail,
+    { ...compared(0.001, 50), comparison: undefined } as unknown as EvaluationDetail,
+  ]) {
+    expect(costOutcome(detail)).toEqual(unavailable)
   }
 })
 
