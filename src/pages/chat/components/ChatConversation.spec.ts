@@ -196,6 +196,9 @@ describe('대화 상세', () => {
     current.messages.value = []
     await flushPromises()
     expect(wrapper.text()).toContain('아직 대화가 없습니다')
+    expect(wrapper.text()).toContain(
+      'AI 상담을 통해 쉽고 빠르게 소중한 권리와 의무를 지킬 수 있습니다',
+    )
     wrapper.unmount()
   })
 

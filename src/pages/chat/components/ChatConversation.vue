@@ -218,7 +218,7 @@ function toggleSources(id: number) {
         <div v-if="messages.length === 0 && !sending" class="conversation__state">
           <Wind :size="36" aria-hidden="true" />
           <h2>아직 대화가 없습니다</h2>
-          <p>궁금한 노동 문제를 질문해 주세요.</p>
+          <p>AI 상담을 통해 쉽고 빠르게 소중한 권리와 의무를 지킬 수 있습니다</p>
         </div>
         <template v-for="(message, index) in messages" :key="message.messageId">
           <p
@@ -597,6 +597,7 @@ function toggleSources(id: number) {
 .conversation__state p {
   margin: 0;
   color: var(--text-secondary);
+  text-wrap: balance;
 }
 .conversation__older {
   display: grid;
