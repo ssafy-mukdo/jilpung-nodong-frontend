@@ -3,8 +3,9 @@ import { createPinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import ChatConversation from './ChatConversation.vue'
-import { clearDrafts } from '@/stores/chatDrafts'
+import { clearDrafts, writeSubmission } from '@/stores/chatDrafts'
 import { useAuthStore } from '@/stores/authStore'
+import { useChatRoomStore } from '@/stores/chatRoomStore'
 import { streamChatMessage } from '@/api/chatStreamApi'
 
 vi.mock('@/api/chatStreamApi', () => ({ streamChatMessage: vi.fn() }))
@@ -18,7 +19,7 @@ function setup() {
     attachTo: document.body,
     global: { plugins: [pinia], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
   })
-  return { wrapper, auth: useAuthStore(pinia) }
+  return { wrapper, auth: useAuthStore(pinia), rooms: useChatRoomStore(pinia) }
 }
 const message = (id: number, role: 'USER' | 'ASSISTANT') => ({
   messageId: id,
@@ -41,11 +42,16 @@ function history() {
     hasMore: ref(true),
     error: ref<string | null>(null),
     errorStatus: ref<number | null>(null),
+    failedAppend: ref(false),
     retry: vi.fn(),
     loadMore: vi.fn(),
     loadMessages: vi.fn(),
     upsertMessages: vi.fn(),
   }
+}
+function locked(field: globalThis.HTMLTextAreaElement) {
+  expect(field.getAttribute('aria-disabled')).toBe(String(field.readOnly))
+  return field.readOnly
 }
 beforeEach(() => {
   clearDrafts()
@@ -140,6 +146,101 @@ describe('대화 상세', () => {
     wrapper.unmount()
   })
 
+  it('질문을 보내면 입력란을 비우고 답변이 끝날 때까지 잠근다', async () => {
+    let finish!: () => void
+    vi.mocked(streamChatMessage).mockImplementation(
+      () => new Promise((resolve) => (finish = resolve as () => void)),
+    )
+    const { wrapper, auth, rooms } = setup()
+    rooms.loadRooms = vi.fn()
+    auth.member = { memberId: 1 } as never
+    await flushPromises()
+    const field = wrapper.get('textarea')
+    await field.setValue('상담 질문')
+    await wrapper.get('[aria-label="질문 전송"]').trigger('click')
+    expect(field.element.value).toBe('')
+    expect(locked(field.element)).toBe(true)
+    expect(wrapper.text()).toContain('상담 질문')
+    finish()
+    await flushPromises()
+    expect(field.element.value).toBe('')
+    expect(locked(field.element)).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('저장되지 않고 거절된 질문은 입력란에 되돌린다', async () => {
+    vi.mocked(streamChatMessage).mockRejectedValue({ status: 503, accepted: false })
+    const { wrapper, auth } = setup()
+    auth.member = { memberId: 1 } as never
+    await flushPromises()
+    const field = wrapper.get('textarea')
+    await field.setValue('상담 질문')
+    await wrapper.get('[aria-label="질문 전송"]').trigger('click')
+    await flushPromises()
+    expect(field.element.value).toBe('상담 질문')
+    expect(locked(field.element)).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('답변을 받다가 방을 옮기면 보낸 질문을 어느 방의 입력란에도 남기지 않는다', async () => {
+    vi.mocked(streamChatMessage).mockImplementation(
+      (_id, _content, options) =>
+        new Promise((_resolve, reject) =>
+          options.signal!.addEventListener('abort', () => reject(new Error('aborted'))),
+        ),
+    )
+    const { wrapper, auth } = setup()
+    auth.member = { memberId: 1 } as never
+    await flushPromises()
+    const field = wrapper.get('textarea')
+    await field.setValue('상담 질문')
+    await wrapper.get('[aria-label="질문 전송"]').trigger('click')
+    await wrapper.setProps({ roomId: 2 })
+    await flushPromises()
+    expect(field.element.value).toBe('')
+    expect(locked(field.element)).toBe(false)
+    await wrapper.setProps({ roomId: 1 })
+    await flushPromises()
+    expect(field.element.value).toBe('')
+    wrapper.unmount()
+  })
+
+  it('주소가 늦게 바뀌어도 새 상담에서 보낸 질문이 입력란에 다시 나타나지 않는다', async () => {
+    vi.mocked(streamChatMessage).mockImplementation(() => new Promise(() => {}))
+    const { wrapper, auth, rooms } = setup()
+    auth.member = { memberId: 1 } as never
+    rooms.createRoom = vi.fn().mockResolvedValue({ roomId: 100 })
+    await wrapper.setProps({ roomId: undefined })
+    await flushPromises()
+    const field = wrapper.get('textarea')
+    await field.setValue('첫 질문')
+    await wrapper.get('[aria-label="질문 전송"]').trigger('click')
+    await flushPromises()
+    expect(streamChatMessage).toHaveBeenCalledTimes(1)
+    expect(field.element.value).toBe('')
+    await wrapper.setProps({ roomId: 100 })
+    expect(field.element.value).toBe('')
+    wrapper.unmount()
+  })
+
+  it('방이 만들어지기 전에 다른 상담으로 가도 새 상담에 쓴 질문은 남는다', async () => {
+    const { wrapper, auth, rooms } = setup()
+    auth.member = { memberId: 1 } as never
+    rooms.createRoom = vi.fn(() => new Promise<never>(() => {}))
+    await wrapper.setProps({ roomId: undefined })
+    await flushPromises()
+    const field = wrapper.get('textarea')
+    await field.setValue('첫 질문')
+    await wrapper.get('[aria-label="질문 전송"]').trigger('click')
+    expect(rooms.createRoom).toHaveBeenCalledTimes(1)
+    expect(locked(field.element)).toBe(true)
+    await wrapper.setProps({ roomId: 2 })
+    expect(field.element.value).toBe('')
+    await wrapper.setProps({ roomId: undefined })
+    expect(field.element.value).toBe('첫 질문')
+    wrapper.unmount()
+  })
+
   it('방별 메모리 초안을 복원하고 세션 변경 시 삭제한다', async () => {
     const { wrapper, auth } = setup()
     await wrapper.get('textarea').setValue('첫 방 초안')
@@ -179,6 +280,39 @@ describe('대화 상세', () => {
     wrapper.unmount()
   })
 
+  it('이미 받은 대화를 다시 받는 동안에는 대화를 스켈레톤으로 바꾸지 않는다', async () => {
+    const current = state.current as ReturnType<typeof history>
+    const { wrapper } = setup()
+    const first = wrapper.get('article').element
+    current.isLoading.value = true
+    await flushPromises()
+    expect(wrapper.find('.conversation__skeleton').exists()).toBe(false)
+    expect(wrapper.get('article').element).toBe(first)
+    expect(wrapper.get('[aria-label="대화 내역"]').attributes('aria-busy')).toBe('true')
+    wrapper.unmount()
+  })
+
+  it('다시 받기에 실패하면 대화 위에는 오류를 띄우지 않고 이전 메시지는 계속 불러온다', async () => {
+    writeSubmission(1, '확인하지 못한 질문')
+    const current = state.current as ReturnType<typeof history>
+    current.error.value = '대화를 불러오지 못했습니다.'
+    const { wrapper } = setup()
+    const region = wrapper.get('[aria-label="대화 내역"]')
+    expect(region.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('.conversation__recovery').text()).toContain('대화 내역 다시 확인')
+    const older = region.get('.conversation__older button')
+    expect(older.text()).toBe('이전 메시지 불러오기')
+    await older.trigger('click')
+    expect(current.loadMore).toHaveBeenCalledOnce()
+    expect(current.retry).not.toHaveBeenCalled()
+
+    current.failedAppend.value = true
+    await flushPromises()
+    expect(region.get('[role="alert"]').text()).toBe('대화를 불러오지 못했습니다.')
+    expect(older.text()).toBe('이전 메시지 다시 시도')
+    wrapper.unmount()
+  })
+
   it('최초 조회 완료 시 최신 위치로 이동하고 빈 대화를 안내한다', async () => {
     const current = state.current as ReturnType<typeof history>
     current.hasLoaded.value = false
@@ -196,6 +330,31 @@ describe('대화 상세', () => {
     current.messages.value = []
     await flushPromises()
     expect(wrapper.text()).toContain('아직 대화가 없습니다')
+    expect(wrapper.text()).toContain(
+      'AI 상담을 통해 쉽고 빠르게 소중한 권리와 의무를 지킬 수 있습니다',
+    )
+    wrapper.unmount()
+  })
+
+  it('입력창 아래 한 줄에 평소에는 참고 안내를, 답변을 받는 동안에는 진행 상태를 보여준다', async () => {
+    vi.mocked(streamChatMessage).mockImplementation(() => new Promise(() => {}))
+    const { wrapper, auth } = setup()
+    auth.member = { memberId: 1 } as never
+    await flushPromises()
+    const input = wrapper.get('textarea')
+    const lines = () => wrapper.findAll('.conversation__composer > p').map((line) => line.text())
+    const expectDescribed = () => {
+      for (const id of input.attributes('aria-describedby')!.split(' '))
+        expect(document.getElementById(id), id).not.toBeNull()
+    }
+    expect(lines()).toEqual(['AI 답변은 참고용입니다. 중요한 내용은 출처를 확인해 주세요.'])
+    expectDescribed()
+
+    await input.setValue('퇴직금이 궁금합니다.')
+    await wrapper.get('[aria-label="질문 전송"]').trigger('click')
+    await flushPromises()
+    expect(lines()).toEqual(['답변을 받는 중입니다.'])
+    expectDescribed()
     wrapper.unmount()
   })
 

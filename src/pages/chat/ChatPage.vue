@@ -7,7 +7,9 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
+import ResizeHandle from '@/components/ui/ResizeHandle.vue'
 import { useKeepFocus } from '@/composables/useKeepFocus'
+import { useSidebarWidth } from '@/composables/useSidebarWidth'
 import { useAuthStore } from '@/stores/authStore'
 import { useChatRoomStore } from '@/stores/chatRoomStore'
 import { CHAT_ROOM_TITLE_MAX_LENGTH } from '@/types/chatRoom'
@@ -66,6 +68,21 @@ function retryDetail() {
   )
 }
 const logoutPending = ref(false)
+const {
+  width: sidebarWidth,
+  minWidth: sidebarMinWidth,
+  maxWidth: sidebarMaxWidth,
+  startDrag,
+  moveDrag,
+  endDrag,
+  resizeByKey,
+} = useSidebarWidth({
+  storageKey: 'chat-sidebar-width',
+  defaultWidth: 336,
+  minWidth: 280,
+  maxWidth: 480,
+  maxRatio: 0.5,
+})
 
 type RoomAction = 'rename' | 'delete'
 type DialogAction = { kind: 'rename' | 'delete'; roomId: number; roomTitle: string }
@@ -267,7 +284,11 @@ async function handleLogout() {
 </script>
 
 <template>
-  <div class="chat" :class="{ 'chat--list': listShown }">
+  <div
+    class="chat"
+    :class="{ 'chat--list': listShown }"
+    :style="{ '--sidebar-width': `${sidebarWidth}px` }"
+  >
     <ChatSidebar
       ref="sidebar"
       class="chat__sidebar"
@@ -277,6 +298,18 @@ async function handleLogout() {
       @create="startConversation"
       @logout="handleLogout"
       @select="showSelectedRoom"
+    />
+
+    <ResizeHandle
+      class="chat__resizer"
+      label="상담 목록 너비 조절"
+      :value="sidebarWidth"
+      :min="sidebarMinWidth"
+      :max="sidebarMaxWidth"
+      @pointerdown="startDrag"
+      @pointermove="moveDrag"
+      @lostpointercapture="endDrag"
+      @keydown="resizeByKey"
     />
 
     <main class="chat__main" aria-labelledby="chat-heading">
@@ -390,10 +423,16 @@ async function handleLogout() {
 
 <style scoped lang="scss">
 .chat {
+  position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   block-size: 100dvh;
   background: var(--background);
+}
+
+// 목록 스크롤바를 가리지 않도록 대화 쪽에 더 넓게 둔다.
+.chat__resizer {
+  inset-inline-start: calc(var(--sidebar-width) - 2px);
 }
 
 .chat__main {
@@ -559,6 +598,7 @@ async function handleLogout() {
   }
 
   .chat__sidebar,
+  .chat__resizer,
   .chat--list .chat__main {
     display: none;
   }

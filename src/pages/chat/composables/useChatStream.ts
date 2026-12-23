@@ -18,6 +18,8 @@ const actionGuides: Record<ChatStreamAction, string> = {
 export function useChatStream(
   roomId: MaybeRefOrGetter<number | undefined>,
   created: (id: number) => void,
+  // The question now shows in the conversation and is kept as a submission.
+  shown: (id: number) => void = () => {},
 ) {
   const auth = useAuthStore()
   const rooms = useChatRoomStore()
@@ -141,6 +143,7 @@ export function useChatStream(
       ]
       writeSubmission(id, content)
       posted = true
+      shown(id)
       await streamChatMessage(id, content, {
         signal,
         onEvent(event) {

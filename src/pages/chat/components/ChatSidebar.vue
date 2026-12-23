@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { ArrowRight, LogOut, MessageCircle, MessageCirclePlus, Search, X } from '@lucide/vue'
+import {
+  ArrowRight,
+  BarChart3,
+  LogOut,
+  MessageCircle,
+  MessageCirclePlus,
+  Search,
+  UserCog,
+  X,
+} from '@lucide/vue'
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import BrandSignature from '@/components/common/BrandSignature.vue'
@@ -83,7 +92,8 @@ async function toggleSearch() {
   searchOpen.value = !searchOpen.value
   if (!searchOpen.value) query.value = ''
   await nextTick()
-  if (searchOpen.value) searchInput.value?.focus()
+  // 아직 접혀 있는 검색 바가 포커스 때문에 안쪽으로 스크롤되지 않게 한다.
+  if (searchOpen.value) searchInput.value?.focus({ preventScroll: true })
   else searchButton.value?.focus()
 }
 
@@ -115,7 +125,7 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
         :disabled="logoutPending || mutationPending"
         @click="emit('create')"
       >
-        <MessageCirclePlus :size="20" aria-hidden="true" />
+        <MessageCirclePlus :size="18" aria-hidden="true" />
         새 상담
       </BaseButton>
     </div>
@@ -136,18 +146,20 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
       </button>
     </div>
 
-    <div v-show="searchOpen" id="chat-room-search" class="chat-sidebar__search" role="search">
-      <input
-        ref="searchInput"
-        v-model="query"
-        type="search"
-        placeholder="상담 제목 검색"
-        aria-label="상담 제목 검색"
-        aria-describedby="chat-room-search-hint"
-        @keydown.esc.stop.prevent="toggleSearch"
-      />
-      <p id="chat-room-search-hint">불러온 상담 제목에서 검색합니다.</p>
-    </div>
+    <Transition name="chat-sidebar__search">
+      <div v-show="searchOpen" id="chat-room-search" class="chat-sidebar__search" role="search">
+        <div class="chat-sidebar__search-body">
+          <input
+            ref="searchInput"
+            v-model="query"
+            type="search"
+            placeholder="상담 제목 검색"
+            aria-label="상담 제목 검색"
+            @keydown.esc.stop.prevent="toggleSearch"
+          />
+        </div>
+      </div>
+    </Transition>
 
     <p v-if="chat.isLoadingRooms && !chat.hasLoadedRooms" class="chat-sr-only" role="status">
       상담 목록을 불러오는 중입니다.
@@ -220,30 +232,37 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
     </nav>
 
     <footer class="chat-sidebar__account">
-      <div class="chat-sidebar__member">
-        <span class="chat-sidebar__avatar" aria-hidden="true">{{ initial }}</span>
-        <div class="chat-sidebar__identity">
-          <span class="chat-sidebar__nickname" :title="nickname">{{ nickname }}</span>
-          <RouterLink class="chat-sidebar__settings" :to="{ name: 'member' }">
-            회원정보 관리
-          </RouterLink>
-          <RouterLink
-            v-if="auth.member?.memberRole === 'ADMIN'"
-            class="chat-sidebar__settings"
-            :to="{ name: 'admin' }"
-            >관리자 통계</RouterLink
-          >
-        </div>
+      <span class="chat-sidebar__avatar" aria-hidden="true">{{ initial }}</span>
+      <span class="chat-sidebar__nickname" :title="nickname">{{ nickname }}</span>
+      <div class="chat-sidebar__menu">
+        <RouterLink
+          class="chat-sidebar__icon"
+          :to="{ name: 'member' }"
+          aria-label="회원정보 관리"
+          title="회원정보 관리"
+        >
+          <UserCog :size="18" aria-hidden="true" />
+        </RouterLink>
+        <RouterLink
+          v-if="auth.member?.memberRole === 'ADMIN'"
+          class="chat-sidebar__icon"
+          :to="{ name: 'admin' }"
+          aria-label="관리자 통계"
+          title="관리자 통계"
+        >
+          <BarChart3 :size="18" aria-hidden="true" />
+        </RouterLink>
+        <BaseButton
+          class="chat-sidebar__logout"
+          variant="secondary"
+          :loading="logoutPending"
+          aria-label="로그아웃"
+          title="로그아웃"
+          @click="emit('logout')"
+        >
+          <LogOut :size="18" aria-hidden="true" />
+        </BaseButton>
       </div>
-      <BaseButton
-        class="chat-sidebar__logout"
-        variant="secondary"
-        :loading="logoutPending"
-        @click="emit('logout')"
-      >
-        <LogOut :size="16" aria-hidden="true" />
-        로그아웃
-      </BaseButton>
     </footer>
   </aside>
 </template>
@@ -259,14 +278,14 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
 
 .chat-sidebar__top {
   display: grid;
-  gap: var(--space-6);
-  padding: var(--space-6) 26px var(--space-6);
+  gap: var(--space-3);
+  // 위 여백은 로고를 대화 헤더 제목과 같은 높이에 맞춘 값이다.
+  padding: var(--space-5) 26px var(--space-4);
 }
 
 .chat-sidebar__brand,
 .chat-sidebar__heading,
-.chat-sidebar__account,
-.chat-sidebar__member {
+.chat-sidebar__account {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -278,7 +297,11 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
 }
 
 .chat-sidebar__new {
-  --control-height: 48px;
+  --control-height: 40px;
+
+  padding-block: 0;
+  font-size: var(--type-label);
+  font-weight: 600;
 }
 
 .chat-sidebar__heading {
@@ -294,8 +317,8 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
   display: inline-grid;
   flex: none;
   place-items: center;
-  inline-size: 44px;
-  block-size: 44px;
+  inline-size: var(--icon-size, 44px);
+  block-size: var(--icon-size, 44px);
   padding: 0;
   border: 0;
   border-radius: var(--radius-control);
@@ -317,7 +340,23 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
 }
 
 .chat-sidebar__search {
-  margin: 0 26px var(--space-2);
+  display: grid;
+  grid-template-rows: 1fr;
+  margin-inline: 26px;
+
+  // 높이와 투명도를 함께 바꿔 아래 목록이 검색 바를 따라 움직이게 한다.
+  &-enter-active,
+  &-leave-active {
+    transition:
+      grid-template-rows var(--motion-normal) var(--motion-ease),
+      opacity var(--motion-normal) var(--motion-ease);
+  }
+
+  &-enter-from,
+  &-leave-to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
 
   input {
     inline-size: 100%;
@@ -328,17 +367,23 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
     color: var(--text-primary);
     background: var(--surface);
     line-height: 1.5;
+    transition: border-color var(--motion-fast) var(--motion-ease);
 
     &::placeholder {
       color: var(--text-muted);
     }
-  }
 
-  p {
-    margin: var(--space-1) 0 0;
-    color: var(--text-secondary);
-    font-size: var(--type-caption);
+    // 포커스는 테두리 색과 커서로 알리고, 투명 외곽선은 고대비 모드에서만 보인다.
+    &:focus-visible {
+      border-color: var(--text-secondary);
+      outline-color: transparent;
+    }
   }
+}
+
+.chat-sidebar__search-body {
+  min-block-size: 0;
+  overflow: hidden;
 }
 
 .chat-sidebar__history {
@@ -447,14 +492,11 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
 }
 
 .chat-sidebar__account {
-  min-block-size: 83px;
+  gap: 10px;
+  // 모바일 터치 영역 44px에 구분선 1px을 더한 높이다.
+  min-block-size: 45px;
   margin-inline: 26px;
   border-block-start: 1px solid var(--border);
-}
-
-.chat-sidebar__member {
-  min-inline-size: 0;
-  gap: 10px;
   color: var(--text-primary);
   font-size: var(--type-label);
   font-weight: 650;
@@ -464,47 +506,36 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
   display: grid;
   flex: none;
   place-items: center;
-  inline-size: 36px;
-  block-size: 36px;
+  inline-size: 26px;
+  block-size: 26px;
   border-radius: 50%;
   color: var(--on-brand);
   background: var(--brand-navy);
-}
-
-.chat-sidebar__identity {
-  display: grid;
-  justify-items: start;
-  min-inline-size: 0;
+  font-size: var(--type-caption);
 }
 
 .chat-sidebar__nickname {
-  max-inline-size: 100%;
+  flex: 1;
 }
 
-.chat-sidebar__settings {
-  display: inline-flex;
-  align-items: center;
-  min-block-size: 28px;
-  color: var(--brand-navy);
-  font-size: var(--type-caption);
-  text-underline-offset: 3px;
+.chat-sidebar__menu {
+  --icon-size: 32px;
 
-  &:hover {
-    color: var(--brand-blue);
-  }
+  display: flex;
+  flex: none;
+  // 버튼 여백만큼 밀어 마지막 아이콘을 구분선 오른쪽 끝에 맞춘다.
+  margin-inline-end: calc((18px - var(--icon-size)) / 2);
 }
 
 .chat-sidebar__logout {
-  --control-height: 44px;
+  --control-height: var(--icon-size);
   --button-background: transparent;
   --button-hover-background: var(--surface);
   --button-border: transparent;
   --button-text: var(--text-secondary);
 
-  flex: none;
-  padding-inline: var(--space-2);
-  font-size: var(--type-caption);
-  font-weight: 550;
+  inline-size: var(--icon-size);
+  padding: 0;
 }
 
 .chat-sr-only {
@@ -520,16 +551,20 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
   .chat-sidebar__return {
     display: inline-grid;
   }
+
+  .chat-sidebar__new {
+    --control-height: 44px;
+  }
+
+  .chat-sidebar__menu {
+    --icon-size: 44px;
+  }
 }
 
 @media (max-height: 640px) {
   .chat-sidebar__top {
     gap: var(--space-2);
     padding-block: var(--space-2);
-  }
-
-  .chat-sidebar__account {
-    min-block-size: 57px;
   }
 }
 </style>

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { ArrowLeft, BarChart3, ChevronDown, ChevronUp, Info, RefreshCw } from '@lucide/vue'
-import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
-import BrandSignature from '@/components/common/BrandSignature.vue'
+import { ChevronDown, ChevronUp, Info, RefreshCw } from '@lucide/vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
 import { useKeepFocus } from '@/composables/useKeepFocus'
 import type { AdminMetricsProvider, MetricsRequest } from '@/types/adminMetrics'
+import AdminSidebar from './components/AdminSidebar.vue'
 import { useAdminMetrics } from './composables/useAdminMetrics'
 
 // 값을 주지 않으면 실제 API를 조회한다. 개발용 미리보기만 mock을 넘긴다.
@@ -29,9 +29,11 @@ const {
   forbidden,
   periodError,
   hasMore,
+  canCollapse,
   faqRatio,
   refresh,
   loadMore,
+  collapse,
 } = useAdminMetrics({ provider: props.provider })
 const expanded = ref<Set<string>>(new Set())
 const heading = useTemplateRef<globalThis.HTMLElement>('heading')
@@ -116,7 +118,7 @@ function loadMoreRows() {
     const section = requestsSection.value
     return (
       section?.querySelector<globalThis.HTMLElement>(
-        '.admin-feedback button, .admin-requests__footer button',
+        '.admin-feedback button, .admin-requests__more',
       ) ??
       section?.querySelectorAll<globalThis.HTMLElement>('.admin-expand')[firstNewRow] ??
       section?.querySelector<globalThis.HTMLElement>('.admin-table-scroll')
@@ -125,6 +127,16 @@ function loadMoreRows() {
 }
 const summaryHeading = useTemplateRef<globalThis.HTMLElement>('summaryHeading')
 const requestsHeading = useTemplateRef<globalThis.HTMLElement>('requestsHeading')
+// 사라지는 행의 상세는 닫아 다시 더 보기를 눌렀을 때 펼친 채로 나오지 않게 한다.
+// 목록이 짧아지며 화면이 엉뚱한 곳에 남지 않도록 목록 맨 위로 옮긴다.
+async function collapseRows() {
+  collapse()
+  const shown = requests.value.map((request) => String(request.requestId))
+  expanded.value = new Set(shown.filter((key) => expanded.value.has(key)))
+  await nextTick()
+  requestsHeading.value?.focus({ preventScroll: true })
+  requestsSection.value?.scrollIntoView()
+}
 // 처음부터 다시 불러오면 다시 시도 버튼이 사라지므로 초점을 그 영역의 제목으로 옮긴다.
 function retry(title: globalThis.HTMLElement | null) {
   void keepFocus(() => title, refresh)
@@ -134,33 +146,11 @@ function retry(title: globalThis.HTMLElement | null) {
 <template>
   <div class="admin-page">
     <a class="admin-page__skip" href="#admin-main">통계 본문으로 이동</a>
-    <aside class="admin-sidebar" aria-label="관리자 메뉴">
-      <BrandSignature compact />
-      <nav aria-label="관리자 화면">
-        <RouterLink
-          :to="{ name: preview ? 'admin-preview' : 'admin' }"
-          aria-current="page"
-          class="admin-sidebar__selected"
-          ><BarChart3 :size="20" aria-hidden="true" />관리자 통계</RouterLink
-        >
-        <RouterLink :to="{ name: preview ? 'admin-evaluation-preview' : 'admin-evaluations' }"
-          >답변 비교</RouterLink
-        >
-      </nav>
-      <RouterLink class="admin-sidebar__back" :to="{ name: preview ? 'ui-preview' : 'chat' }"
-        ><ArrowLeft :size="18" aria-hidden="true" />{{
-          preview ? 'UI 미리보기' : '상담으로 돌아가기'
-        }}</RouterLink
-      >
-      <p>질풍노동 운영 관리</p>
-    </aside>
+    <AdminSidebar current="metrics" :preview="preview" />
 
     <main id="admin-main" class="admin-main">
       <header class="admin-header">
-        <div>
-          <h1 ref="heading" tabindex="-1">관리자 통계</h1>
-          <p>상담 요청의 처리 결과와 AI 사용량을 확인합니다.</p>
-        </div>
+        <h1 ref="heading" tabindex="-1">관리자 통계</h1>
         <BaseButton
           variant="secondary"
           :loading="loadingSummary || loadingRequests"
@@ -320,7 +310,7 @@ function retry(title: globalThis.HTMLElement | null) {
                 </caption>
                 <thead>
                   <tr>
-                    <th scope="col">요청 ID / 생성 시각</th>
+                    <th scope="col">요청 시각</th>
                     <th scope="col">상태</th>
                     <th scope="col">응답</th>
                     <th scope="col">지연</th>
@@ -333,10 +323,7 @@ function retry(title: globalThis.HTMLElement | null) {
                       :class="{ 'admin-table__expanded': expanded.has(String(request.requestId)) }"
                     >
                       <th scope="row">
-                        <span class="admin-table__id">{{ request.requestId }}</span><time
-                          :datetime="request.createdAt"
-                          >{{ date(request.createdAt) }}</time
-                        >
+                        <time :datetime="request.createdAt">{{ date(request.createdAt) }}</time>
                       </th>
                       <td>
                         <span
@@ -351,7 +338,7 @@ function retry(title: globalThis.HTMLElement | null) {
                         <button
                           class="admin-expand"
                           type="button"
-                          :aria-label="`요청 ${request.requestId} 상세 보기`"
+                          :aria-label="`요청 ${date(request.createdAt)} 상세 보기`"
                           :aria-expanded="expanded.has(String(request.requestId))"
                           :aria-controls="
                             expanded.has(String(request.requestId))
@@ -471,6 +458,10 @@ function retry(title: globalThis.HTMLElement | null) {
                               }}</span>
                             </dd>
                           </div>
+                          <div class="admin-detail__id">
+                            <dt>요청 ID <span>서버 로그 대조용</span></dt>
+                            <dd>{{ request.requestId }}</dd>
+                          </div>
                         </dl>
                       </td>
                     </tr></template
@@ -494,20 +485,23 @@ function retry(title: globalThis.HTMLElement | null) {
             <p>조회 기간이나 목록 필터를 변경해 주세요.</p>
           </div>
           <div v-else class="admin-requests__footer">
-            <span>{{ number(requests.length) }}건 표시</span
-            ><BaseButton
-              v-if="hasMore"
-              variant="secondary"
-              :loading="loadingMore"
-              @click="loadMoreRows"
-              >더 보기</BaseButton
-            ><span v-else>마지막 요청입니다.</span>
+            <span>{{ number(requests.length) }}건 표시</span>
+            <div class="admin-requests__paging">
+              <BaseButton v-if="canCollapse" variant="secondary" @click="collapseRows"
+                >접기<ChevronUp :size="18" aria-hidden="true"
+              /></BaseButton>
+              <BaseButton
+                v-if="hasMore"
+                class="admin-requests__more"
+                variant="secondary"
+                :loading="loadingMore"
+                @click="loadMoreRows"
+                >더 보기<ChevronDown :size="18" aria-hidden="true"
+              /></BaseButton>
+              <span v-else>마지막 요청입니다.</span>
+            </div>
           </div>
         </template>
-        <p class="admin-hint admin-requests__note">
-          미집계는 값을 보고받지 못한 항목입니다. 검색 안 함과 판정 안 함은 FAQ 검색과 판정을 거치지
-          않은 요청에 표시됩니다. 질문과 답변 원문, 회원과 상담방 정보는 제공하지 않습니다.
-        </p>
       </section>
     </main>
   </div>
@@ -516,52 +510,9 @@ function retry(title: globalThis.HTMLElement | null) {
 <style scoped lang="scss">
 .admin-page {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   min-block-size: 100dvh;
   font-variant-numeric: tabular-nums;
-}
-.admin-sidebar {
-  position: sticky;
-  inset-block-start: 0;
-  block-size: 100dvh;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-8);
-  padding: 32px 24px;
-  background: var(--sidebar);
-  .brand-signature {
-    align-self: start;
-  }
-  nav {
-    margin-block-start: 24px;
-  }
-  a {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    min-block-size: 48px;
-    padding: 12px;
-    border-radius: var(--radius-control);
-    color: var(--brand-navy);
-    text-decoration: none;
-    font-size: var(--type-label);
-    &:hover {
-      background: var(--surface);
-    }
-  }
-  .admin-sidebar__selected {
-    background: var(--selected);
-    color: var(--selected-text);
-    font-weight: 700;
-  }
-  .admin-sidebar__back {
-    margin-block-start: auto;
-  }
-  p {
-    margin: 0 12px;
-    color: var(--text-secondary);
-    font-size: var(--type-caption);
-  }
 }
 .admin-main {
   min-inline-size: 0;
@@ -574,16 +525,12 @@ function retry(title: globalThis.HTMLElement | null) {
   align-items: center;
   justify-content: space-between;
   gap: 20px;
+  margin-block-end: 24px;
   h1 {
     margin: 0;
     color: var(--brand-navy);
     font-size: 2rem;
     letter-spacing: -0.025em;
-  }
-  p {
-    margin: 8px 0 0;
-    color: var(--text-secondary);
-    font-size: var(--type-label);
   }
   .base-button {
     --control-height: 44px;
@@ -653,10 +600,15 @@ select {
   max-inline-size: 100%;
   border: 1px solid var(--outline);
   border-radius: var(--radius-control);
-  padding: 8px 12px;
-  background: var(--surface);
+  // 축약형은 전역 select의 화살표와 오른쪽 자리를 덮어쓴다.
+  padding-block: 8px;
+  padding-inline-start: 12px;
+  background-color: var(--surface);
   color: var(--text-primary);
   font-size: var(--type-label);
+}
+input {
+  padding-inline-end: 12px;
 }
 .admin-period__separator {
   align-self: end;
@@ -798,7 +750,6 @@ select {
   flex-wrap: wrap;
   gap: 20px 32px;
   padding-block: 24px;
-  border-block-end: 1px solid var(--border);
   > div {
     flex: 1 1 125px;
   }
@@ -817,10 +768,30 @@ select {
     white-space: nowrap;
   }
 }
+.admin-requests {
+  --inset: 24px;
+
+  margin-block-start: 40px;
+  scroll-margin-block-start: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+  background: var(--surface);
+  .admin-section-heading {
+    margin: 0;
+    padding: 20px var(--inset) 16px;
+  }
+  .admin-feedback {
+    padding-inline: var(--inset);
+    border-width: 1px 0 0;
+    border-radius: 0;
+    background: transparent;
+  }
+}
 .admin-filters {
   flex-wrap: wrap;
   gap: 12px 16px;
-  margin-block-end: 20px;
+  padding: 0 var(--inset) 20px;
   p {
     flex: 1 1 220px;
     align-self: end;
@@ -834,8 +805,13 @@ select {
   max-inline-size: 100%;
   overflow: auto;
   scrollbar-color: var(--outline) var(--sidebar);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
+  border-block-start: 1px solid var(--border);
+  // 펼친 상세가 표 전체가 아니라 보이는 폭(100cqi)에 맞춘다.
+  container-type: inline-size;
+  // 패널이 넘침을 자르므로 초점 테두리를 안쪽에 그린다.
+  &:focus-visible {
+    outline-offset: -2px;
+  }
 }
 .admin-table {
   inline-size: 100%;
@@ -864,34 +840,42 @@ select {
     border-block-start: 1px solid var(--border);
   }
   tbody th {
-    min-inline-size: 200px;
+    min-inline-size: 150px;
     font-weight: 500;
   }
   time {
-    display: block;
-    margin-block-start: 3px;
-    color: var(--text-secondary);
-    font-size: var(--type-caption);
+    white-space: nowrap;
   }
   td {
     white-space: nowrap;
   }
+  th:first-child,
+  td:first-child {
+    padding-inline-start: var(--inset);
+  }
   td:last-child {
     inline-size: 60px;
     padding: 6px;
+    // 44px 버튼 안 18px 아이콘의 오른쪽 끝을 --inset 선에 맞춘다.
+    padding-inline-end: calc(var(--inset) - 13px);
+    text-align: end;
+  }
+  // 표가 보이는 폭보다 넓어도 펼침 버튼은 오른쪽 끝에 남고, 밑으로 지나가는 글자는 흐려진다.
+  tbody tr:not(.admin-table__detail) td:last-child {
+    position: sticky;
+    inset-inline-end: 0;
+    background: linear-gradient(to right, transparent, var(--row-background, var(--surface)) 8px);
   }
   .admin-table__expanded,
   .admin-table__detail {
-    background: var(--sidebar);
+    --row-background: var(--sidebar);
+
+    background: var(--row-background);
   }
   .admin-table__detail td {
-    padding: 20px 24px 24px;
+    padding: 20px var(--inset) 24px;
+    text-align: start;
   }
-}
-.admin-table__id {
-  display: block;
-  overflow-wrap: anywhere;
-  max-inline-size: 34ch;
 }
 .admin-status {
   display: inline-block;
@@ -930,6 +914,9 @@ select {
   }
 }
 .admin-detail {
+  position: sticky;
+  inset-inline-start: var(--inset);
+  inline-size: calc(100cqi - var(--inset) * 2);
   display: flex;
   flex-wrap: wrap;
   gap: 20px 32px;
@@ -946,8 +933,21 @@ select {
     margin-block-start: 4px;
     font-weight: 550;
   }
-  .admin-detail__model {
+  .admin-detail__model,
+  .admin-detail__id {
     flex-basis: 100%;
+  }
+  .admin-detail__id {
+    dt span {
+      margin-inline-start: 8px;
+      color: var(--text-muted);
+      font-size: 0.75rem;
+    }
+    dd {
+      overflow-wrap: anywhere;
+      // 한 번 눌러 전체를 선택해 로그 검색에 붙여 넣는다.
+      user-select: all;
+    }
   }
   .admin-model-call {
     overflow-wrap: anywhere;
@@ -972,17 +972,29 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding-block: 16px;
+  gap: 8px;
+  min-block-size: 56px;
+  // 14px는 버튼 테두리 1px와 안쪽 여백 13px이다. 버튼 아이콘과 끝 문구를 펼침 아이콘 선에 맞춘다.
+  padding-inline: var(--inset) calc(var(--inset) - 14px);
+  border-block-start: 1px solid var(--border);
+  background: var(--sidebar);
   color: var(--text-secondary);
   font-size: var(--type-caption);
+  .admin-requests__paging {
+    display: flex;
+    align-items: center;
+    > span {
+      margin-inline-end: 14px;
+    }
+  }
   .base-button {
     --control-height: 44px;
-    min-inline-size: 140px;
+    --button-background: transparent;
+    --button-border: transparent;
+    --button-hover-background: var(--selected);
+    padding-inline: 13px;
+    white-space: nowrap;
   }
-}
-.admin-requests__note {
-  padding-block-start: 12px;
 }
 .admin-feedback {
   display: grid;
@@ -1007,6 +1019,7 @@ select {
 .admin-requests__loading {
   display: grid;
   gap: 8px;
+  padding: 0 var(--inset) var(--inset);
 }
 .admin-sr-only,
 .admin-page__skip:not(:focus) {
@@ -1041,12 +1054,6 @@ select {
   }
 }
 @media (max-width: 1100px) {
-  .admin-page {
-    grid-template-columns: 200px minmax(0, 1fr);
-  }
-  .admin-sidebar {
-    padding-inline: 16px;
-  }
   .admin-main {
     padding-inline: 24px;
   }
@@ -1057,25 +1064,6 @@ select {
 @media (max-width: 760px) {
   .admin-page {
     display: block;
-  }
-  .admin-sidebar {
-    position: static;
-    flex-direction: row;
-    align-items: center;
-    gap: 12px;
-    block-size: auto;
-    padding: 16px 20px;
-    flex-wrap: wrap;
-    nav {
-      margin: 0 0 0 auto;
-    }
-    .admin-sidebar__back {
-      margin: 0;
-      padding: 4px 0;
-    }
-    > p {
-      display: none;
-    }
   }
   .admin-main {
     padding: 28px 20px 36px;
@@ -1131,6 +1119,14 @@ select {
     flex-wrap: wrap;
     gap: 8px;
   }
+  .admin-requests {
+    --inset: 16px;
+  }
+  // 오른쪽 여백이 2~3px이라 기본 offset이면 초점 테두리가 잘린다.
+  .admin-expand:focus-visible,
+  .admin-requests__footer .base-button:focus-visible {
+    outline-offset: 0;
+  }
   .admin-filters {
     select {
       inline-size: 100%;
@@ -1163,9 +1159,5 @@ select {
   .admin-detail {
     animation: none;
   }
-}
-// 아이콘이 없는 링크의 글자를 위 링크의 글자 시작선에 맞춘다.
-.admin-sidebar nav a + a {
-  padding-inline-start: 44px;
 }
 </style>

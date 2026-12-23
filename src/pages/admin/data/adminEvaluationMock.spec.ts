@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AdminEvaluationScenario, EvaluationSummary } from '@/types/adminEvaluation'
 import { createAdminEvaluationMock } from './adminEvaluationMock'
+import { costOutcome } from './evaluationFormat'
 
 const now = new Date('2026-12-22T03:00:00Z')
 const body = { roomId: 1, content: '수료증 발급' }
@@ -36,6 +37,16 @@ it('커서로 넘기면 45건이 끊김과 중복 없이 최신순으로 나온�
   await expect(run(provider.detail('없는 이력'))).rejects.toMatchObject({
     response: { status: 404, data: { errorCode: 'EVALUATION_NOT_FOUND' } },
   })
+})
+
+it('미리보기 이력의 성공 행에는 절감과 손해가 모두 있다', async () => {
+  const { provider } = createAdminEvaluationMock({ now })
+  const { content } = await run(provider.list({ size: 20 }))
+  const kinds = new Set<string>()
+  for (const row of content.filter(({ status }) => status === 'SUCCESS')) {
+    kinds.add(costOutcome(await run(provider.detail(row.evaluationId))).kind)
+  }
+  expect([...kinds]).toEqual(expect.arrayContaining(['saved', 'loss']))
 })
 
 it('응답은 서버처럼 마이크로초 시각을 쓰고 실패한 경로에도 걸린 시간을 담는다', async () => {

@@ -489,7 +489,9 @@ test.describe('관리자 화면', () => {
         '상태',
         '응답 유형',
         '요청 내역 표, 가로로 스크롤할 수 있습니다',
-        ...[llmRow, faqRow, runningRow].map((row) => `요청 ${row.requestId} 상세 보기`),
+        ...['12. 21. 11:59:00', '12. 20. 18:00:00', '12. 20. 17:00:00'].map(
+          (time) => `요청 ${time} 상세 보기`,
+        ),
         '더 보기',
       ]
       expect(order.filter((name) => key.includes(name))).toEqual(key)
@@ -510,24 +512,37 @@ test.describe('관리자 화면', () => {
     })
   }
 
-  test('두 뷰포트 사이와 더 좁은 폭에서도 큰 요약 숫자가 나뉘거나 잘리지 않는다', async ({
-    page,
-  }) => {
-    await mockSession(page)
-    await mockMetrics(page, (kind) => ({
-      data: kind === 'summary' ? bigSummary : lastPage([llmRow]),
-    }))
-    await page.goto('/admin')
-    await expect(page.locator('.admin-counts dd').first()).toHaveText('987,654,321건')
-    await page.evaluate(() => document.fonts.ready)
+  for (const stored of [null, 360]) {
+    const suffix = stored ? ` (저장한 사이드바 폭 ${stored}px)` : ''
+    test(`두 뷰포트 사이와 더 좁은 폭에서도 큰 요약 숫자가 나뉘거나 잘리지 않는다${suffix}`, async ({
+      page,
+    }) => {
+      await mockSession(page)
+      await mockMetrics(page, (kind) => ({
+        data: kind === 'summary' ? bigSummary : lastPage([llmRow]),
+      }))
+      if (stored)
+        await page.addInitScript(
+          (width) => localStorage.setItem('admin-sidebar-width', String(width)),
+          stored,
+        )
+      await page.goto('/admin')
+      await expect(page.locator('.admin-counts dd').first()).toHaveText('987,654,321건')
+      await page.evaluate(() => document.fonts.ready)
 
-    for (const width of [320, 768, 1024, 1101, 1360]) {
-      await page.setViewportSize({ width, height: 860 })
-      expect(await brokenFigures(page), `${width}px`).toEqual([])
-      await expectNoHorizontalScroll(page, '.admin-counts')
-      await expectNoHorizontalScroll(page)
-    }
-  })
+      for (const width of [320, 768, 1024, 1101, 1360]) {
+        await page.setViewportSize({ width, height: 860 })
+        // 760px 위에서는 저장한 폭이 창 너비의 30% 안으로 적용된 뒤에 잰다.
+        if (stored && width > 760)
+          await expect
+            .poll(async () => (await page.locator('.admin-sidebar').boundingBox())?.width)
+            .toBe(Math.min(stored, Math.floor(width * 0.3)))
+        expect(await brokenFigures(page), `${width}px`).toEqual([])
+        await expectNoHorizontalScroll(page, '.admin-counts')
+        await expectNoHorizontalScroll(page)
+      }
+    })
+  }
 
   test('요약 다시 시도 뒤에는 초점을 기간 요약 제목으로 옮긴다', async ({ page }) => {
     let respond!: () => void

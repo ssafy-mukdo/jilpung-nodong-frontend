@@ -184,6 +184,36 @@ test('최신 대화에서 시작하고 이전 페이지 추가 후 읽던 메시
   expect(queries).toHaveLength(2)
 })
 
+test('입력창이 커지면 맨 아래를 보던 대화만 마지막 메시지를 따라간다', async ({ page }) => {
+  await mockChat(page, { long: true })
+  await page.goto('/chat/1')
+  const viewport = page.getByRole('region', { name: '대화 내역' })
+  const input = page.getByRole('textbox', { name: '상담할 내용' })
+  const position = () =>
+    viewport.evaluate(({ scrollTop, scrollHeight, clientHeight }) => ({
+      scrollTop,
+      left: Math.round(scrollHeight - scrollTop - clientHeight),
+    }))
+  await expect(page.getByText(answer.slice(0, 20)).last()).toBeVisible()
+  await expect.poll(async () => (await position()).left).toBe(0)
+  await input.fill('줄\n'.repeat(9))
+  await expect.poll(async () => (await input.boundingBox())!.height).toBe(160)
+  await expect.poll(async () => (await position()).left).toBe(0)
+
+  // 위쪽을 읽던 중이면 움직이지 않는다.
+  await input.fill('')
+  await viewport.evaluate(
+    (element) =>
+      new Promise((resolve) => {
+        element.addEventListener('scroll', resolve, { once: true })
+        element.scrollTop = 300
+      }),
+  )
+  await input.fill('줄\n'.repeat(9))
+  await expect.poll(async () => (await input.boundingBox())!.height).toBe(160)
+  expect((await position()).scrollTop).toBe(300)
+})
+
 test('방을 전환해도 각 초안을 유지하며 빈 상담은 빈 상태를 보여준다', async ({ page }) => {
   await mockChat(page)
   await page.goto('/chat/1')

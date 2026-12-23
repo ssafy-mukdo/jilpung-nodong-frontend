@@ -58,6 +58,25 @@ test('비회원은 로그인으로 이동하고 일반 회원은 메뉴가 숨�
   expect(requests).toEqual([])
 })
 
+test('상담 사이드바의 계정 메뉴는 이름을 가진 아이콘으로 가로로 나열된다', async ({ page }) => {
+  await mockSession(page)
+  await page.goto('/chat')
+  const sidebar = page.getByRole('complementary', { name: '내 상담' })
+  const member = sidebar.getByRole('link', { name: '회원정보 관리', exact: true })
+  const metrics = sidebar.getByRole('link', { name: '관리자 통계', exact: true })
+  for (const [link, name] of [
+    [member, '회원정보 관리'],
+    [metrics, '관리자 통계'],
+  ] as const) {
+    await expect(link).toHaveText('')
+    await expect(link).toHaveAttribute('title', name)
+    await expect(link.locator('svg')).toBeVisible()
+  }
+  const [memberBox, metricsBox] = [await member.boundingBox(), await metrics.boundingBox()]
+  expect(metricsBox!.y).toBe(memberBox!.y)
+  expect(metricsBox!.x).toBeGreaterThanOrEqual(memberBox!.x + memberBox!.width)
+})
+
 test('관리자가 메뉴로 진입하고 요청 상세를 키보드로 펼친다', async ({ page }, testInfo) => {
   const requests = await mockSession(page)
   await page.goto('/chat')
@@ -78,6 +97,39 @@ test('관리자가 메뉴로 진입하고 요청 상세를 키보드로 펼친�
   await page.keyboard.press('Enter')
   await expect(first).toHaveAttribute('aria-expanded', 'false')
   expect(requests).toEqual([])
+})
+
+test('제목 줄과 조회 기간 패널 사이에 여백을 둔다', async ({ page }) => {
+  await mockSession(page)
+  await page.goto('/admin')
+  const header = (await page.locator('.admin-header').boundingBox())!
+  const period = (await page.locator('.admin-period').boundingBox())!
+  expect(period.y - (header.y + header.height)).toBeGreaterThanOrEqual(20)
+})
+
+test('선택 상자는 화살표를 직접 그리고 글자와 겹치지 않게 자리를 둔다', async ({ page }) => {
+  await mockSession(page)
+  const expectArrow = async (selector: string) => {
+    const select = page.locator(selector)
+    await expect(select).toHaveCSS('appearance', 'none')
+    await expect(select).toHaveCSS('padding-right', '40px')
+    await expect(select).not.toHaveCSS('background-image', 'none')
+  }
+  await page.goto('/admin')
+  await expectArrow('#admin-status')
+  await expectArrow('#admin-type')
+})
+
+test('요청은 시각으로 구분하고 요청 ID는 펼친 상세에서만 보여준다', async ({ page }) => {
+  await mockSession(page)
+  await page.goto('/admin')
+  await expect(page.getByRole('columnheader', { name: '요청 시각', exact: true })).toBeVisible()
+  await expect(page.locator('.admin-table tbody th').first()).toHaveText('12. 21. 11:59:00')
+  await expect(page.getByText(llmRow.requestId)).toHaveCount(0)
+  const first = details(page).first()
+  await expect(first).toHaveAttribute('aria-label', '요청 12. 21. 11:59:00 상세 보기')
+  await first.click()
+  await expect(field(page, '.admin-detail', /^요청 ID/)).toHaveText(llmRow.requestId)
 })
 
 test('더보기 뒤 상태와 응답 유형을 바꾸면 목록과 커서를 초기화한다', async ({ page }) => {
@@ -108,6 +160,102 @@ test('더보기 뒤 상태와 응답 유형을 바꾸면 목록과 커서를 초
   await page.getByRole('combobox', { name: '응답 유형', exact: true }).selectOption('')
   await expect(details(page)).toHaveCount(3)
   await expect(details(page).first()).toHaveAttribute('aria-label', firstLabel!)
+  expect(requests).toEqual([])
+})
+
+test('요청 내역은 요약과 떨어진 패널이고 표가 안쪽 폭을 채운다', async ({ page }) => {
+  await mockSession(page)
+  await page.goto('/admin')
+  await expect(details(page)).toHaveCount(3)
+  const panel = page.locator('.admin-requests')
+  await expect(panel).toHaveCSS('border-top-width', '1px')
+  await expect(panel).toHaveCSS('border-top-style', 'solid')
+  await expect(panel).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  const box = (await panel.boundingBox())!
+  const table = (await page.locator('.admin-table-scroll').boundingBox())!
+  expect(table.x - box.x).toBeCloseTo(1, 1)
+  expect(box.x + box.width - (table.x + table.width)).toBeCloseTo(1, 1)
+  const summary = (await page.locator('.admin-summary').boundingBox())!
+  expect(box.y - (summary.y + summary.height)).toBeGreaterThanOrEqual(40)
+})
+
+test('더 보기는 표에 붙은 마지막 줄이고 화살표가 펼침 아이콘과 같은 선에 있다', async ({
+  page,
+}) => {
+  await mockSession(page)
+  await page.goto('/admin')
+  await expect(details(page)).toHaveCount(3)
+  const footer = page.locator('.admin-requests__footer')
+  const more = page.getByRole('button', { name: '더 보기' })
+  await expect(more.locator('svg')).toBeVisible()
+  await expect(footer).toHaveCSS('background-color', 'rgb(227, 237, 244)')
+  const table = (await page.locator('.admin-table-scroll').boundingBox())!
+  const box = (await footer.boundingBox())!
+  expect(Math.abs(box.y - (table.y + table.height))).toBeLessThanOrEqual(1)
+  expect(Math.abs(box.width - table.width)).toBeLessThanOrEqual(1)
+  const rightEdge = async (target: typeof footer) => {
+    const { x, width } = (await target.boundingBox())!
+    return x + width
+  }
+  const expandIcon = details(page).first().locator('svg')
+  const line = await rightEdge(expandIcon)
+  expect(Math.abs((await rightEdge(more.locator('svg'))) - line)).toBeLessThanOrEqual(1)
+  await more.click()
+  const last = page.getByText('마지막 요청입니다.')
+  await expect(last).toBeVisible()
+  expect(Math.abs((await rightEdge(last)) - (await rightEdge(expandIcon)))).toBeLessThanOrEqual(1)
+})
+
+test('더 펼친 목록은 접어서 첫 페이지와 목록 맨 위로 돌아간다', async ({ page }) => {
+  const requests = await mockSession(page)
+  await page.setViewportSize({ width: 1360, height: 500 })
+  await page.goto('/admin')
+  const more = page.getByRole('button', { name: '더 보기', exact: true })
+  const collapse = page.getByRole('button', { name: '접기', exact: true })
+  await expect(details(page)).toHaveCount(3)
+  await expect(collapse).toHaveCount(0)
+
+  // 마지막까지 펼쳐 더 보기가 사라지면 초점은 접기가 아니라 새로 붙은 첫 행으로 간다.
+  await more.press('Enter')
+  await expect(details(page)).toHaveCount(5)
+  await expect(more).toHaveCount(0)
+  await expect(details(page).nth(3)).toBeFocused()
+
+  await collapse.click()
+  await expect(details(page)).toHaveCount(3)
+  await expect(page.getByText('3건 표시', { exact: true })).toBeVisible()
+  await expect(collapse).toHaveCount(0)
+  const heading = page.getByRole('heading', { name: '요청 내역', exact: true })
+  await expect(heading).toBeFocused()
+  await expect(heading).toBeInViewport()
+
+  await more.click()
+  await expect(details(page)).toHaveCount(5)
+  // 좁은 화면에서도 건수, 접기, 끝 문구가 한 줄에 들어간다.
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expect(page.locator('.admin-requests__footer')).toHaveCSS('height', '56px')
+  await expectNoOverflow(page)
+  expect(requests).toEqual([])
+})
+
+test('목록을 접으면 사라지는 행의 상세만 닫는다', async ({ page }) => {
+  const requests = await mockSession(page)
+  await page.goto('/admin')
+  const more = page.getByRole('button', { name: '더 보기', exact: true })
+  await expect(details(page)).toHaveCount(3)
+  await more.click()
+  await expect(details(page)).toHaveCount(5)
+  await details(page).nth(0).click()
+  await details(page).nth(3).click()
+  await expect(details(page).nth(3)).toHaveAttribute('aria-expanded', 'true')
+
+  await page.getByRole('button', { name: '접기', exact: true }).click()
+  await expect(details(page)).toHaveCount(3)
+  await more.click()
+  await expect(details(page)).toHaveCount(5)
+  // 접은 뒤에도 보이던 첫 페이지의 상세는 그대로 둔다.
+  await expect(details(page).nth(0)).toHaveAttribute('aria-expanded', 'true')
+  await expect(details(page).nth(3)).toHaveAttribute('aria-expanded', 'false')
   expect(requests).toEqual([])
 })
 
@@ -184,6 +332,31 @@ test('모바일에서 메뉴로 진입하고 상세와 필터를 가로 넘침 �
   await expect(details(page)).toHaveCount(1)
   await expectNoOverflow(page)
   expect(requests).toEqual([])
+})
+
+test('표가 화면보다 넓어도 상세 버튼과 펼친 상세는 옆으로 밀지 않고 보인다', async ({ page }) => {
+  await mockSession(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/admin')
+  const table = page.getByRole('region', { name: /요청 내역 표/ })
+  const detail = page.locator('.admin-detail')
+  // 스크롤 위치가 소수로 끝나므로 픽셀 단위로 비교한다.
+  const sides = async (item: typeof table) => {
+    const box = (await item.boundingBox())!
+    return { left: Math.round(box.x), right: Math.round(box.x + box.width) }
+  }
+
+  await expect(details(page)).toHaveCount(3)
+  const view = await sides(table)
+  expect(await table.evaluate((item) => item.scrollWidth - item.clientWidth)).toBeGreaterThan(0)
+  for (const button of await details(page).all())
+    expect((await sides(button)).right).toBeLessThanOrEqual(view.right)
+
+  await details(page).first().click()
+  const inside = { left: view.left + 16, right: view.right - 16 }
+  expect(await sides(detail)).toEqual(inside)
+  await table.evaluate((item) => item.scrollTo(item.scrollWidth, 0))
+  expect(await sides(detail)).toEqual(inside)
 })
 
 test('로딩 상태를 알리고 완료 후 요청을 표시한다', async ({ page }) => {
@@ -282,7 +455,7 @@ test('끝난 요청의 빈 값은 검색과 모델 호출 여부에 맞는 문�
     data: kind === 'summary' ? summary : { ...onePage, content },
   }))
   await page.goto('/admin')
-  for (const [row, expected] of [
+  const cases = [
     [undeterminedRow, [[/^FAQ 유사도$/, '값 없음']]],
     [
       unjudgedRow,
@@ -300,8 +473,10 @@ test('끝난 요청의 빈 값은 검색과 모델 호출 여부에 맞는 문�
         [/^모델 호출 내역$/, '미집계'],
       ],
     ],
-  ] as const) {
-    await page.getByRole('button', { name: `요청 ${row.requestId} 상세 보기` }).click()
+  ] as const
+  // 시각이 같은 행이 있어 버튼은 행 순서로 고른다.
+  for (const [index, [row, expected]] of cases.entries()) {
+    await details(page).nth(index).click()
     for (const [term, text] of expected)
       await expect(field(page, `#request-${row.requestId} .admin-detail`, term)).toHaveText(text)
   }
@@ -314,9 +489,13 @@ test('모델 호출 내역은 호출 순서를 붙이고 값이 없으면 호출
   await page.goto('/admin')
   await page.getByRole('button', { name: '더 보기', exact: true }).click()
   await expect(details(page)).toHaveCount(5)
-  const modelUsage = async ({ requestId }: { requestId: string }) => {
-    await page.getByRole('button', { name: `요청 ${requestId} 상세 보기` }).click()
-    return field(page, `#request-${requestId} .admin-detail`, /^모델 호출 내역$/)
+  // 화면에 나열되는 순서다. 버튼 이름은 시각이라 행 순서로 고른다.
+  const rows = [llmRow, faqRow, runningRow, failedRow, twoCallRow]
+  const modelUsage = async (row: { requestId: string }) => {
+    await details(page)
+      .nth(rows.findIndex((item) => item.requestId === row.requestId))
+      .click()
+    return field(page, `#request-${row.requestId} .admin-detail`, /^모델 호출 내역$/)
   }
   const calls = async (row: { requestId: string }) =>
     (await modelUsage(row)).locator('.admin-model-call')
@@ -336,7 +515,6 @@ test('모델 호출 내역은 호출 순서를 붙이고 값이 없으면 호출
       '호출 없음',
     )
   await expect(await modelUsage(runningRow)).toHaveText('진행 중')
-  await expect(page.getByText('미집계는 값을 보고받지 못한 항목입니다.')).toBeVisible()
 })
 
 test('요약 API가 403이면 권한 없음 화면으로 이동한다', async ({ page }) => {

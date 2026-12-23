@@ -1,5 +1,6 @@
 import type {
   EvaluationCostRole,
+  EvaluationDetail,
   EvaluationModelCost,
   EvaluationSource,
   EvaluationStatus,
@@ -71,7 +72,41 @@ export function formatUsdPer1000(value: number | null | undefined) {
 export function formatCostSaved(value: number | null | undefined) {
   if (value == null || !Number.isFinite(value)) return EMPTY
   if (!value) return '$0'
-  return `${formatUsdPer1000(Math.abs(value))} ${value > 0 ? '절감' : '증가'}`
+  return `${formatUsdPer1000(Math.abs(value))} ${value > 0 ? '절감' : '손해'}`
+}
+
+const NO_CHANGE = '변동 없음'
+export const changeLabel = (rate: number, words: { down: string; up: string }) =>
+  rate === 0 ? NO_CHANGE : formatReductionPct(rate, words)
+
+export type CostOutcomeKind = 'saved' | 'loss' | 'same' | 'unavailable'
+
+// 패널 요약과 이력 표가 같은 비교를 다르게 말하지 않게 판정을 한곳에 둔다.
+// 절감액과 절감률은 서버가 계산한 값만 쓰고 다시 계산하지 않는다.
+export function costOutcome({ baseline, optimized, comparison }: EvaluationDetail): {
+  kind: CostOutcomeKind
+  label: string
+} {
+  const before = baseline.cost?.totalCostUsd
+  const after = optimized.cost?.totalCostUsd
+  const saved = comparison?.costSavedUsd
+  const rate = comparison?.costReductionPct
+  // 계산하지 못한 모델이 있으면 비교 값이 와도 절감률이 부풀려질 수 있어 비교하지 않는다.
+  const unpriced = baseline.cost?.hasUnpricedModel || optimized.cost?.hasUnpricedModel
+  // 유한하지 않은 비율은 표시할 수 없으므로 비교 불가로 둔다.
+  if (
+    unpriced ||
+    before == null ||
+    after == null ||
+    saved == null ||
+    rate == null ||
+    !Number.isFinite(rate)
+  ) {
+    return { kind: 'unavailable', label: '비교 불가' }
+  }
+  const label = saved ? changeLabel(rate, { down: '절감', up: '손해' }) : NO_CHANGE
+  if (label === NO_CHANGE) return { kind: 'same', label }
+  return { kind: rate < 0 ? 'loss' : 'saved', label }
 }
 
 export function formatModelTokens({
