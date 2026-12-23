@@ -304,9 +304,6 @@ function toggleSources(id: number) {
           </button>
         </div>
       </div>
-      <p :id="`${fieldId}-notice`" class="conversation__notice">
-        {{ sending ? '답변을 받는 중입니다.' : 'Enter로 전송 · Shift+Enter로 줄바꿈' }}
-      </p>
       <div v-if="notice || guidance.length || preservedQuestion" class="conversation__recovery">
         <div v-if="guidance.length" role="alert">
           <p v-if="notice">{{ notice }}</p>
@@ -327,8 +324,12 @@ function toggleSources(id: number) {
           >이전 질문 복원</BaseButton
         >
       </div>
-      <p class="conversation__disclaimer">
-        AI 답변은 참고용입니다. 중요한 내용은 출처를 확인해 주세요.
+      <p :id="`${fieldId}-notice`" class="conversation__notice">
+        {{
+          sending
+            ? '답변을 받는 중입니다.'
+            : 'AI 답변은 참고용입니다. 중요한 내용은 출처를 확인해 주세요.'
+        }}
       </p>
     </div>
   </div>
@@ -533,8 +534,7 @@ function toggleSources(id: number) {
     transition: none;
   }
 }
-.conversation__notice,
-.conversation__disclaimer {
+.conversation__notice {
   margin: 8px 0 0;
   text-align: center;
   color: var(--text-muted);

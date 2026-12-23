@@ -199,6 +199,28 @@ describe('대화 상세', () => {
     wrapper.unmount()
   })
 
+  it('입력창 아래 한 줄에 평소에는 참고 안내를, 답변을 받는 동안에는 진행 상태를 보여준다', async () => {
+    vi.mocked(streamChatMessage).mockImplementation(() => new Promise(() => {}))
+    const { wrapper, auth } = setup()
+    auth.member = { memberId: 1 } as never
+    await flushPromises()
+    const input = wrapper.get('textarea')
+    const lines = () => wrapper.findAll('.conversation__composer > p').map((line) => line.text())
+    const expectDescribed = () => {
+      for (const id of input.attributes('aria-describedby')!.split(' '))
+        expect(document.getElementById(id), id).not.toBeNull()
+    }
+    expect(lines()).toEqual(['AI 답변은 참고용입니다. 중요한 내용은 출처를 확인해 주세요.'])
+    expectDescribed()
+
+    await input.setValue('퇴직금이 궁금합니다.')
+    await wrapper.get('[aria-label="질문 전송"]').trigger('click')
+    await flushPromises()
+    expect(lines()).toEqual(['답변을 받는 중입니다.'])
+    expectDescribed()
+    wrapper.unmount()
+  })
+
   it.each([403, 404])('%s 메시지 오류에서 목록 복귀만 제공한다', async (status) => {
     const current = state.current as ReturnType<typeof history>
     current.hasLoaded.value = false
