@@ -117,6 +117,14 @@ const costFigure = (page: Page) => costSummary(page).first()
 const costRow = (scope: Locator, role: string) =>
   scope.getByRole('listitem').filter({ hasText: role }).locator('p')
 const costTotal = (scope: Locator) => scope.locator('.eval-cost__total')
+const resultPanel = (page: Page) => page.getByRole('dialog', { name: '비교 결과', exact: true })
+const resultTitle = (page: Page) => page.getByRole('heading', { level: 2, name: '비교 결과' })
+const closeButton = (page: Page) =>
+  resultPanel(page).getByRole('button', { name: '닫기', exact: true })
+const historyHeading = (page: Page) =>
+  page.getByRole('heading', { level: 2, name: '내 비교 이력', exact: true })
+// 실행 버튼 옆의 안내다. 읽어 주는 status는 폼 밖에 따로 있다.
+const runNotice = (page: Page) => page.locator('form').getByText(/최대 2분 30초/)
 
 async function open(page: Page) {
   await page.goto('/admin/evaluations')
@@ -200,7 +208,7 @@ test('FAQ 채택 결과를 두 카드와 요약으로 보여주고 비교 요청
   await expect(comparisonSummary(page)).toContainText(
     '모델명과 단가는 조회 시점의 설정을 따르므로 지난 이력은 실행 당시와 다를 수 있습니다.',
   )
-  const result = page.getByRole('region', { name: '비교 결과', exact: true })
+  const result = resultPanel(page)
   await expect(result.getByText(question, { exact: true })).toBeVisible()
   await expect(result.getByText('12. 22. 12:00:00', { exact: true })).toBeVisible()
   await expect(page.getByText('이력에서 불러온 결과')).toHaveCount(0)
@@ -232,6 +240,8 @@ test('실행 중에는 입력과 버튼이 잠기고 로딩 표시가 하나만 
   await open(page)
   await historyButtons(page).first().click()
   await expect(card(page, BASELINE)).toBeVisible()
+  await closeButton(page).click()
+  await expect(resultPanel(page)).toBeHidden()
   await run(page)
   await expect.poll(() => pending).toBeDefined()
 
@@ -240,6 +250,10 @@ test('실행 중에는 입력과 버튼이 잠기고 로딩 표시가 하나만 
   await expect(status).toHaveCount(1)
   await expect(status).toContainText('최대 2분 30초')
   await expect(status.locator('xpath=ancestor-or-self::*[@aria-busy="true"]')).toHaveCount(0)
+  await expect(runNotice(page)).toBeVisible()
+  const buttonBox = (await runButton(page).boundingBox())!
+  expect((await runNotice(page).boundingBox())!.x).toBeGreaterThan(buttonBox.x + buttonBox.width)
+  await expect(resultPanel(page)).toBeHidden()
   await expect(page.getByRole('article')).toHaveCount(0)
   await expect(roomSelect(page)).toBeDisabled()
   await expect(questionBox(page)).toBeDisabled()
@@ -254,8 +268,10 @@ test('실행 중에는 입력과 버튼이 잠기고 로딩 표시가 하나만 
   for (const control of controls) await expect(control).toBeDisabled()
 
   await pending!.fulfill({ json: success(faqDetail) })
+  await expect(resultPanel(page)).toBeVisible()
   await expect(card(page, BASELINE)).toBeVisible()
   await expect(status).toHaveCount(0)
+  await expect(runNotice(page)).toHaveCount(0)
   await expect(roomSelect(page)).toBeEnabled()
   await expect(questionBox(page)).toBeEnabled()
   await expect(runButton(page)).toBeEnabled()
@@ -272,7 +288,7 @@ test('PARTIAL이면 성공한 답변을 남기고 실패한 카드에 오류 코
   await expect(value(optimized, '실패 사유')).toHaveText('AI 응답을 받지 못했습니다')
   await expect(value(optimized, '오류 코드')).toHaveText('AI_UNAVAILABLE')
   await expect(value(optimized, '응답 경로')).toHaveText('—')
-  await expect(page.getByText('일부 실패', { exact: true }).first()).toBeVisible()
+  await expect(resultPanel(page).getByText('일부 실패', { exact: true }).first()).toBeVisible()
   await expect(costSummary(page)).toHaveText([
     '비교 불가',
     '1,000건당 금액: 기준 방식 $0.39, 개선 방식 —',
@@ -601,11 +617,12 @@ test('이력 행을 선택하면 저장된 상세만 조회하고 비교는 실�
   await open(page)
   const row = historyButtons(page).first()
   await row.click()
+  await expect(resultPanel(page)).toBeVisible()
   await expect(card(page, OPTIMIZED).getByText(faqDetail.optimized.answer)).toBeVisible()
-  await expect(page.getByText('이력에서 불러온 결과')).toBeVisible()
-  await expect(page.getByRole('heading', { level: 2, name: '비교 결과' })).toBeFocused()
+  await expect(resultTitle(page)).toBeFocused()
   await expect(row).toHaveAttribute('aria-current', 'true')
-  await page.getByRole('button', { name: '닫기', exact: true }).click()
+  await closeButton(page).click()
+  await expect(resultPanel(page)).toBeHidden()
   await expect(page.getByRole('article')).toHaveCount(0)
   await expect(row).not.toHaveAttribute('aria-current')
   expect(api.of(DETAIL)).toHaveLength(1)
@@ -692,7 +709,7 @@ test('C01 이력 상세는 후보 없는 탈락과 늘어난 응답 시간을 �
   ).toBeVisible()
 })
 
-test('이력 상세를 받는 동안 초점을 옮기면 그대로 둔다', async ({ page }) => {
+test('이력 상세를 받는 동안 닫으면 늦은 응답이 패널을 다시 열지 않는다', async ({ page }) => {
   let pending: Route | undefined
   await mockApi(page, {
     handlers: {
@@ -702,12 +719,59 @@ test('이력 상세를 받는 동안 초점을 옮기면 그대로 둔다', asyn
     },
   })
   await open(page)
-  await historyButtons(page).first().click()
+  const row = historyButtons(page).first()
+  await row.click()
   await expect.poll(() => pending).toBeDefined()
-  await questionBox(page).focus()
-  await pending!.fulfill({ json: success(faqDetail) })
+  const panel = resultPanel(page)
+  const status = panel.getByRole('status')
+  await expect(status).toHaveText('저장된 결과를 불러오는 중입니다.')
+  await expect(status.locator('xpath=ancestor-or-self::*[@aria-busy="true"]')).toHaveCount(0)
+  await expect(panel.locator('[aria-busy="true"]')).toHaveCount(1)
+  await expect(resultTitle(page)).toBeFocused()
+
+  const canceled = page.waitForEvent('requestfailed', (request) =>
+    request.url().endsWith(faqDetail.evaluationId),
+  )
+  await closeButton(page).click()
+  await canceled
+  // 취소된 요청이라 응답을 넣지 못할 수 있다.
+  await pending!.fulfill({ json: success(faqDetail) }).catch(() => {})
+  await expect(panel).toBeHidden()
+  await expect(page.getByRole('article')).toHaveCount(0)
+  await expect(row).not.toHaveAttribute('aria-current')
+  await expect(row).toBeFocused()
+})
+
+test('이력 상세 조회가 실패하면 패널에서 같은 이력을 다시 연다', async ({ page }) => {
+  let attempts = 0
+  const api = await mockApi(page, {
+    handlers: {
+      [DETAIL]: (route) => (++attempts === 1 ? refuse(500)(route) : reply(faqDetail)(route)),
+    },
+  })
+  await open(page)
+  const row = historyButtons(page).first()
+  await row.click()
+  const panel = resultPanel(page)
+  await expect(panel.getByRole('alert')).toContainText(
+    '저장된 결과를 불러오지 못했습니다. 다시 시도해 주세요.',
+  )
+  await expect(row).toHaveAttribute('aria-current', 'true')
+  await panel.getByRole('button', { name: '다시 시도', exact: true }).click()
   await expect(card(page, BASELINE)).toBeVisible()
-  await expect(questionBox(page)).toBeFocused()
+  await expect(resultTitle(page)).toBeFocused()
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+  await closeButton(page).click()
+  await expect(row).toBeFocused()
+  expect(api.of(DETAIL)).toHaveLength(2)
+})
+
+test('이력 상세 조회가 403이면 패널 없이 권한 안내로 이동한다', async ({ page }) => {
+  await mockApi(page, { handlers: { [DETAIL]: refuse(403) } })
+  await open(page)
+  await historyButtons(page).first().click()
+  await expect(page).toHaveURL(/\/403$/)
+  await expect(page.locator('dialog')).toHaveCount(0)
 })
 
 test('이력 더 보기가 실패해도 새로고침으로 첫 페이지를 다시 받는다', async ({ page }) => {
@@ -787,19 +851,37 @@ test('비교 실행이 CHAT_ROOM_FORBIDDEN이면 화면에 남아 상담방 목�
   expect(api.of(COMPARE)).toHaveLength(1)
 })
 
-test('이력 상세가 EVALUATION_NOT_FOUND면 상세를 닫고 목록을 새로 받는다', async ({ page }) => {
+test('이력 상세가 EVALUATION_NOT_FOUND면 패널에 안내만 보이고 목록을 새로 받는다', async ({
+  page,
+}) => {
+  let listRequests = 0
   const api = await mockApi(page, {
-    handlers: { [detailKey(olderRow.evaluationId)]: answer(404, evaluationNotFound) },
+    handlers: {
+      [LIST]: (route) =>
+        reply(
+          ++listRequests === 1
+            ? historyPage
+            : { ...historyPage, content: [historyPage.content[0]] },
+        )(route),
+      [detailKey(olderRow.evaluationId)]: answer(404, evaluationNotFound),
+    },
   })
   await open(page)
   await historyButtons(page).first().click()
   await expect(card(page, BASELINE)).toBeVisible()
+  await closeButton(page).click()
   await historyButtons(page).last().click()
-  await expect(page.getByRole('alert')).toHaveText(
+  const panel = resultPanel(page)
+  await expect(panel.getByRole('alert')).toHaveText(
     '이력을 찾을 수 없습니다. 이력 목록을 다시 불러옵니다.',
   )
+  await expect(panel.getByRole('button', { name: '다시 시도', exact: true })).toHaveCount(0)
   await expect(page.getByRole('article')).toHaveCount(0)
   await expect.poll(() => api.of(LIST).length).toBe(2)
+  // 누른 행이 목록에서 사라졌으므로 이력 제목으로 돌아간다.
+  await expect(historyButtons(page)).toHaveCount(1)
+  await closeButton(page).click()
+  await expect(historyHeading(page)).toBeFocused()
 })
 
 test('비교 실행의 404에 errorCode가 없으면 선택을 남기고 배포 상태를 안내한다', async ({
@@ -830,6 +912,8 @@ test('비교 실행이 CHAT_ROOM_NOT_FOUND면 선택을 비우고 상담방 목�
   await expect.poll(() => api.of(ROOMS).length).toBe(2)
   await expect(roomSelect(page).locator('option:checked')).toHaveText('상담방을 선택해 주세요.')
   await expect(runButton(page)).toBeDisabled()
+  // 실행 버튼을 다시 누를 수 없으면 고쳐야 하는 상담방 선택으로 돌아간다.
+  await expect(roomSelect(page)).toBeFocused()
 })
 
 test('비교 404 뒤 상담방 목록 재조회가 실패하면 다시 불러올 수 있다', async ({ page }) => {
@@ -1003,16 +1087,21 @@ test('키보드만으로 상담방 선택, 질문 입력, 실행, 이력 선택�
   await tabTo(runButton(page))
   await page.keyboard.press('Enter')
   await expect(card(page, BASELINE)).toBeVisible()
+  await expect(resultTitle(page)).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(resultPanel(page)).toBeHidden()
+  await expect(runButton(page)).toBeFocused()
   await tabTo(historyButtons(page).first())
   await page.keyboard.press('Enter')
-  await expect(page.getByText('이력에서 불러온 결과')).toBeVisible()
+  await expect(resultTitle(page)).toBeFocused()
+  await expect(card(page, BASELINE)).toBeVisible()
   expect(api.of(COMPARE)).toHaveLength(1)
   expect(api.of(DETAIL)).toHaveLength(1)
 })
 
-const resultTitle = (page: Page) => page.getByRole('heading', { level: 2, name: '비교 결과' })
-
-test('비교를 실행하면 기다리는 동안과 끝난 뒤에 초점이 결과 제목에 있다', async ({ page }) => {
+test('비교를 실행하면 기다리는 동안은 폼 안내에, 끝나면 패널 제목에 초점이 있다', async ({
+  page,
+}) => {
   let pending: Route | undefined
   await mockApi(page, {
     handlers: {
@@ -1026,11 +1115,35 @@ test('비교를 실행하면 기다리는 동안과 끝난 뒤에 초점이 결�
   await questionBox(page).fill(question)
 
   await runButton(page).press('Enter')
-  await expect(resultTitle(page)).toBeFocused()
+  await expect(runNotice(page)).toBeFocused()
   await expect.poll(() => pending).toBeDefined()
   await pending!.fulfill({ json: success(faqDetail) })
   await expect(card(page, BASELINE)).toBeVisible()
   await expect(resultTitle(page)).toBeFocused()
+
+  await closeButton(page).press('Enter')
+  await expect(runButton(page)).toBeFocused()
+})
+
+test('비교가 실패로 끝나면 초점을 실행 버튼으로 돌려준다', async ({ page }) => {
+  let pending: Route | undefined
+  await mockApi(page, {
+    handlers: {
+      [COMPARE]: (route) => {
+        pending = route
+      },
+    },
+  })
+  await open(page)
+  await roomSelect(page).selectOption(String(room.roomId))
+  await questionBox(page).fill(question)
+
+  await runButton(page).press('Enter')
+  await expect(runNotice(page)).toBeFocused()
+  await expect.poll(() => pending).toBeDefined()
+  await refuse(500)(pending!)
+  await expect(runButton(page)).toBeFocused()
+  await expect(resultPanel(page)).toBeHidden()
 })
 
 test('이력 다시 시도 뒤에는 초점을 내 비교 이력 제목으로 옮긴다', async ({ page }) => {
@@ -1068,15 +1181,103 @@ test('이력 더 보기로 마지막 쪽을 받으면 새 첫 행으로 초점�
   await expect(historyButtons(page).nth(2)).toBeFocused()
 })
 
-test('이력에서 불러온 결과를 닫으면 초점을 결과 제목으로 옮긴다', async ({ page }) => {
+test('결과 패널을 닫으면 초점을 누른 이력 버튼으로 돌려준다', async ({ page }) => {
   await mockApi(page)
+  await open(page)
+  const row = historyButtons(page).first()
+  await row.click()
+  await expect(card(page, BASELINE)).toBeVisible()
+
+  await closeButton(page).press('Enter')
+  await expect(page.getByRole('article')).toHaveCount(0)
+  await expect(row).toBeFocused()
+})
+
+test('결과 패널은 Esc와 배경 클릭으로 닫고 안쪽 클릭에는 열려 있다', async ({ page }) => {
+  await mockApi(page)
+  await open(page)
+  await expect(page.locator('main h2')).toHaveText(['새 비교', '내 비교 이력'])
+  const row = historyButtons(page).first()
+  const panel = resultPanel(page)
+  const body = panel.locator('.eval-result__body')
+  await row.click()
+  await expect(card(page, BASELINE)).toBeVisible()
+  // 슬라이드가 끝나면 오른쪽 끝에 붙은 전체 높이 패널이다.
+  await expect.poll(() => panel.boundingBox()).toEqual({ x: 440, y: 0, width: 920, height: 860 })
+
+  const asked = panel.getByText(question, { exact: true })
+  await resultTitle(page).click()
+  await asked.click()
+  // 안에서 끌기 시작해 배경에서 놓은 것은 배경 클릭이 아니다.
+  const text = (await asked.boundingBox())!
+  await page.mouse.move(text.x + 5, text.y + 5)
+  await page.mouse.down()
+  await page.mouse.move(100, text.y + 5)
+  await page.mouse.up()
+  await expect(panel).toBeVisible()
+
+  await body.evaluate((element) => element.scrollTo(0, element.scrollHeight))
+  expect(await body.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+  await expect(closeButton(page)).toBeInViewport()
+
+  await page.mouse.click(100, 400)
+  await expect(panel).toBeHidden()
+  await expect(row).not.toHaveAttribute('aria-current')
+  await expect(row).toBeFocused()
+
+  await row.click()
+  await expect(card(page, BASELINE)).toBeVisible()
+  expect(await body.evaluate((element) => element.scrollTop)).toBe(0)
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(row).toBeFocused()
+
+  // cancel 없이 닫혀도 선택 표시와 초점을 맞추고 다시 열 수 있다.
+  await row.click()
+  await expect(panel).toBeVisible()
+  await panel.evaluate((element) => (element as HTMLDialogElement).close())
+  await expect(row).not.toHaveAttribute('aria-current')
+  await expect(row).toBeFocused()
+  await row.click()
+  await expect(panel).toBeVisible()
+})
+
+test('375px 폭에서 결과 패널은 화면을 채우고 가로로 넘치지 않는다', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await mockApi(page, {
+    handlers: { [LIST]: reply(longHistoryPage), [DETAIL]: reply(longDetail) },
+  })
   await open(page)
   await historyButtons(page).first().click()
   await expect(card(page, BASELINE)).toBeVisible()
+  const panel = resultPanel(page)
+  await expect.poll(() => panel.boundingBox()).toEqual({ x: 0, y: 0, width: 375, height: 812 })
+  for (const area of [panel, panel.locator('.eval-result__body')]) {
+    expect(await area.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  }
+  await expect(closeButton(page)).toBeInViewport()
+})
 
-  await page.getByRole('button', { name: '닫기', exact: true }).press('Enter')
-  await expect(page.getByRole('article')).toHaveCount(0)
-  await expect(resultTitle(page)).toBeFocused()
+test('결과 패널은 밀려 나오고, 동작 줄이기를 켜면 전환이 없다', async ({ page }) => {
+  await mockApi(page)
+  await open(page)
+  await historyButtons(page).first().click()
+  const panel = resultPanel(page)
+  await expect(panel).toBeVisible()
+  const transition = () =>
+    panel.evaluate((element) => ({
+      panel: getComputedStyle(element).transitionProperty,
+      behavior: getComputedStyle(element).transitionBehavior,
+      backdrop: getComputedStyle(element, '::backdrop').transitionProperty,
+    }))
+  // display와 overlay를 늦춰야 닫힐 때도 밀려 나간다.
+  expect(await transition()).toEqual({
+    panel: 'translate, display, overlay',
+    behavior: 'normal, allow-discrete, allow-discrete',
+    backdrop: 'opacity, display, overlay',
+  })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await transition()).toMatchObject({ panel: 'none', backdrop: 'none' })
 })
 
 test('개발 미리보기는 백엔드 호출 없이 시나리오 결과를 보여준다', async ({ page }) => {

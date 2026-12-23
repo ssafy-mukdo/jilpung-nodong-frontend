@@ -19,7 +19,13 @@ const rowOf = (evaluationId: string): EvaluationSummary => ({
   optimizedResponseType: 'FAQ',
 })
 const detailOf = (evaluationId: string) =>
-  ({ evaluationId, createdAt, content: '질문', status: 'SUCCESS' }) as EvaluationDetail
+  ({
+    evaluationId,
+    createdAt,
+    content: '질문',
+    status: 'SUCCESS',
+    optimized: { responseType: 'FAQ' },
+  }) as EvaluationDetail
 const pageOf = (ids: string[], nextCursor: string | null = null): EvaluationPage => ({
   content: ids.map(rowOf),
   hasNext: nextCursor !== null,
@@ -130,9 +136,10 @@ describe('useAdminEvaluation', () => {
     expect(provider.compare.mock.calls[0]![0]).toEqual({ roomId: 2, content: '가'.repeat(2000) })
   })
 
-  it('연달아 눌러도 한 번만 보내고 성공하면 결과를 표시한 뒤 이력 첫 페이지를 갱신한다', async () => {
+  it('연달아 눌러도 한 번만 보내고 성공하면 결과 패널을 열고 새 행을 앞에 넣은 뒤 이력을 갱신한다', async () => {
     const fakes = createFakes()
     const pending = deferred<EvaluationDetail>()
+    const reload = deferred<EvaluationPage>()
     fakes.provider.compare.mockReturnValue(pending.promise)
     fakes.provider.list.mockResolvedValueOnce(pageOf(['a'], 'next'))
     const { demo, provider } = await ready(fakes)
@@ -141,30 +148,35 @@ describe('useAdminEvaluation', () => {
     const second = demo.compare()
     expect(demo.comparing.value).toBe(true)
     expect(demo.canCompare.value).toBe(false)
-    provider.list.mockResolvedValueOnce(pageOf(['run', 'a']))
+    expect(demo.resultOpen.value).toBe(false)
+    provider.list.mockReturnValueOnce(reload.promise)
     pending.resolve(detailOf('run'))
     await Promise.all([first, second])
-    await flush()
 
     expect(provider.compare).toHaveBeenCalledTimes(1)
     expect(demo.comparing.value).toBe(false)
     expect(demo.detail.value).toEqual(detailOf('run'))
-    expect(demo.detailSource.value).toBe('run')
+    expect(demo.resultOpen.value).toBe(true)
     expect(demo.selectedId.value).toBe('run')
     expect(demo.content.value).toBe('수료증 발급')
+    // 목록을 다시 받기 전에도 방금 결과를 다시 열 행이 있다.
+    expect(demo.history.value).toEqual([rowOf('run'), rowOf('a')])
     expect(provider.list).toHaveBeenCalledTimes(2)
     expect(provider.list.mock.calls[1]![0]).toEqual({ size: 20 })
+    reload.resolve(pageOf(['run', 'a']))
+    await flush()
     expect(demo.history.value.map((row) => row.evaluationId)).toEqual(['run', 'a'])
   })
 
-  it('성공 후 이력 갱신에 실패해도 비교 결과와 기존 이력은 남긴다', async () => {
+  it('성공 후 이력 갱신에 실패해도 비교 결과와 새 행, 기존 이력은 남긴다', async () => {
     const { demo, provider } = await ready()
     provider.list.mockRejectedValueOnce(httpError(500))
     await demo.compare()
     await flush()
     expect(demo.detail.value?.evaluationId).toBe('run')
+    expect(demo.resultOpen.value).toBe(true)
     expect(demo.compareError.value).toBe('')
-    expect(demo.history.value).toHaveLength(2)
+    expect(demo.history.value.map((row) => row.evaluationId)).toEqual(['run', 'a', 'b'])
     expect(demo.historyError.value).toBe('비교 이력을 불러오지 못했습니다. 다시 시도해 주세요.')
   })
 
@@ -208,6 +220,7 @@ describe('useAdminEvaluation', () => {
     expect(demo.comparing.value).toBe(false)
     expect(demo.forbidden.value).toBe(false)
     expect(demo.detail.value).toBeNull()
+    expect(demo.resultOpen.value).toBe(false)
   })
 
   it('비교의 CHAT_ROOM_FORBIDDEN은 상담방 선택을 풀고 목록을 새로 불러온다', async () => {
@@ -430,18 +443,47 @@ describe('useAdminEvaluation', () => {
     expect(demo.historyError.value).not.toBe('')
   })
 
-  it('이력을 열면 저장된 상세만 조회하고 비교는 실행하지 않는다', async () => {
+  it('이력을 열면 패널을 열고 저장된 상세만 조회하며 비교는 실행하지 않는다', async () => {
     const { demo, provider } = await ready()
+    expect(demo.resultOpen.value).toBe(false)
     await demo.openDetail('a')
     expect(provider.detail.mock.calls[0]![0]).toBe('a')
     expect(demo.detail.value?.evaluationId).toBe('a')
-    expect(demo.detailSource.value).toBe('history')
+    expect(demo.resultOpen.value).toBe(true)
     expect(demo.selectedId.value).toBe('a')
     expect(provider.compare).not.toHaveBeenCalled()
     demo.closeDetail()
-    expect(demo.detail.value).toBeNull()
-    expect(demo.detailSource.value).toBeNull()
+    expect(demo.resultOpen.value).toBe(false)
     expect(demo.selectedId.value).toBeNull()
+    // 닫히는 동안 보이도록 내용은 남기고 다음에 열 때 비운다.
+    expect(demo.detail.value?.evaluationId).toBe('a')
+  })
+
+  it('받기 전에 패널을 열어 이전 결과를 비우고, 닫으면 조회를 취소한다', async () => {
+    const { demo, provider } = await ready()
+    provider.detail.mockRejectedValueOnce(httpError(500))
+    await demo.openDetail('a')
+    await demo.openDetail('a')
+    expect(demo.detailError.value).toBe('')
+    expect(demo.detailRetryable.value).toBe(false)
+    demo.closeDetail()
+
+    const slow = deferred<EvaluationDetail>()
+    provider.detail.mockReturnValueOnce(slow.promise)
+    const opening = demo.openDetail('b')
+    expect(demo.resultOpen.value).toBe(true)
+    expect(demo.detail.value).toBeNull()
+    expect(demo.selectedId.value).toBe('b')
+    expect(demo.detailLoading.value).toBe(true)
+
+    demo.closeDetail()
+    expect(provider.detail.mock.calls[2]![1]!.aborted).toBe(true)
+    expect(demo.detailLoading.value).toBe(false)
+    slow.resolve(detailOf('b'))
+    await opening
+    expect(demo.resultOpen.value).toBe(false)
+    expect(demo.selectedId.value).toBeNull()
+    expect(demo.detail.value).toBeNull()
   })
 
   it('연달아 고르면 이전 요청을 취소하고 마지막 선택만 반영한다', async () => {
@@ -462,34 +504,43 @@ describe('useAdminEvaluation', () => {
     expect(demo.detailLoading.value).toBe(false)
   })
 
-  it('상세의 EVALUATION_NOT_FOUND는 닫고 목록을 새로 불러온다', async () => {
+  it('상세의 EVALUATION_NOT_FOUND는 패널에 안내만 남기고 목록을 새로 불러온다', async () => {
     const { demo, provider } = await ready()
     await demo.openDetail('a')
     provider.detail.mockRejectedValueOnce(httpError(404, { errorCode: 'EVALUATION_NOT_FOUND' }))
     await demo.openDetail('b')
     await flush()
+    expect(demo.resultOpen.value).toBe(true)
     expect(demo.detail.value).toBeNull()
     expect(demo.selectedId.value).toBeNull()
     expect(demo.detailError.value).toBe('이력을 찾을 수 없습니다. 이력 목록을 다시 불러옵니다.')
+    expect(demo.detailRetryable.value).toBe(false)
+    expect(demo.detailLoading.value).toBe(false)
     expect(provider.list).toHaveBeenCalledTimes(2)
   })
 
   it.each([
-    [403, true, ''],
+    [403, true, '', false],
     // 코드 없는 404는 API 미배포나 경로 오류라 이력이 지워진 것으로 보지 않는다.
-    [404, false, '저장된 결과를 불러오지 못했습니다. 다시 시도해 주세요.'],
-    [500, false, '저장된 결과를 불러오지 못했습니다. 다시 시도해 주세요.'],
-  ])('상세의 %i 응답은 보던 결과를 유지한다', async (status, forbidden, message) => {
-    const { demo, provider } = await ready()
-    await demo.openDetail('a')
-    provider.detail.mockRejectedValueOnce(httpError(status))
-    await demo.openDetail('b')
-    expect(demo.forbidden.value).toBe(forbidden)
-    expect(demo.detailError.value).toBe(message)
-    expect(demo.detail.value?.evaluationId).toBe('a')
-    expect(demo.selectedId.value).toBe('a')
-    expect(demo.detailLoading.value).toBe(false)
-  })
+    [404, false, '저장된 결과를 불러오지 못했습니다. 다시 시도해 주세요.', true],
+    [500, false, '저장된 결과를 불러오지 못했습니다. 다시 시도해 주세요.', true],
+  ])(
+    '상세의 %i 응답은 이전 결과를 남기지 않는다',
+    async (status, forbidden, message, retryable) => {
+      const { demo, provider } = await ready()
+      await demo.openDetail('a')
+      provider.detail.mockRejectedValueOnce(httpError(status))
+      await demo.openDetail('b')
+      expect(demo.forbidden.value).toBe(forbidden)
+      expect(demo.detailError.value).toBe(message)
+      expect(demo.detailRetryable.value).toBe(retryable)
+      expect(demo.detail.value).toBeNull()
+      // 다시 시도가 같은 이력을 열 수 있게 요청한 id를 남긴다.
+      expect(demo.selectedId.value).toBe('b')
+      expect(demo.resultOpen.value).toBe(true)
+      expect(demo.detailLoading.value).toBe(false)
+    },
+  )
 
   it('비교를 시작하면 이전 상세 오류를 지운다', async () => {
     const { demo, provider } = await ready()
@@ -504,20 +555,6 @@ describe('useAdminEvaluation', () => {
     await comparing
   })
 
-  it('상세 열기는 결과를 실제로 반영한 때만 true를 돌려준다', async () => {
-    const { demo, provider } = await ready()
-    await expect(demo.openDetail('a')).resolves.toBe(true)
-    provider.detail.mockRejectedValueOnce(httpError(500))
-    await expect(demo.openDetail('a')).resolves.toBeFalsy()
-    const slow = deferred<EvaluationDetail>()
-    provider.detail.mockReturnValueOnce(slow.promise)
-    const older = demo.openDetail('b')
-    const newer = demo.openDetail('c')
-    slow.resolve(detailOf('b'))
-    await expect(older).resolves.toBeFalsy()
-    await expect(newer).resolves.toBe(true)
-  })
-
   it('비교를 실행하면 조회 중인 상세를 버리고 실행 중에는 이력을 열지 않는다', async () => {
     const fakes = createFakes()
     const oldDetail = deferred<EvaluationDetail>()
@@ -529,6 +566,7 @@ describe('useAdminEvaluation', () => {
     const comparing = demo.compare()
     expect(provider.detail.mock.calls[0]![1]!.aborted).toBe(true)
     expect(demo.detailLoading.value).toBe(false)
+    expect(demo.resultOpen.value).toBe(false)
     await demo.openDetail('b')
     expect(provider.detail).toHaveBeenCalledTimes(1)
     run.resolve(detailOf('run'))
@@ -537,7 +575,7 @@ describe('useAdminEvaluation', () => {
     await opening
     expect(demo.detail.value?.evaluationId).toBe('run')
     expect(demo.selectedId.value).toBe('run')
-    expect(demo.detailSource.value).toBe('run')
+    expect(demo.resultOpen.value).toBe(true)
   })
 
   it('화면을 벗어나면 진행 중인 요청을 모두 취소하고 늦은 응답을 버린다', async () => {

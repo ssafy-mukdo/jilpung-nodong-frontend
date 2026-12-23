@@ -36,10 +36,11 @@ export function useAdminEvaluation(
   const historyMoreFailed = ref(false)
   const historyHasMore = ref(false)
   const detail = ref<EvaluationDetail | null>(null)
-  const detailSource = ref<'run' | 'history' | null>(null)
+  const resultOpen = ref(false)
   const selectedId = ref<string | null>(null)
   const detailLoading = ref(false)
   const detailError = ref('')
+  const detailRetryable = ref(false)
   const forbidden = ref(false)
   const contentLength = computed(() => content.value.trim().length)
   const contentError = computed(() => {
@@ -174,13 +175,11 @@ export function useAdminEvaluation(
     detailVersion++
     detailController.abort()
     detailLoading.value = false
-    // 선택 표시는 화면에 남아 있는 결과를 따라간다.
-    selectedId.value = detail.value?.evaluationId ?? null
   }
   function closeDetail() {
-    detail.value = null
-    detailSource.value = null
-    detailError.value = ''
+    // 패널이 밀려 나가는 동안 내용이 먼저 사라지지 않게 결과와 오류는 다음에 열 때 비운다.
+    resultOpen.value = false
+    selectedId.value = null
     cancelDetail()
   }
   async function openDetail(evaluationId: string) {
@@ -188,27 +187,28 @@ export function useAdminEvaluation(
     cancelDetail()
     const version = detailVersion
     detailController = new AbortController()
+    resultOpen.value = true
     selectedId.value = evaluationId
+    detail.value = null
     detailError.value = ''
+    detailRetryable.value = false
     detailLoading.value = true
     try {
       const result = await provider.detail(evaluationId, detailController.signal)
       if (version !== detailVersion || disposed) return
       detail.value = result
-      detailSource.value = 'history'
-      return true
     } catch (error) {
       if (version !== detailVersion || disposed) return
       const status = statusOf(error)
       if (status === 404 && errorCodeOf(error) === 'EVALUATION_NOT_FOUND') {
-        closeDetail()
+        selectedId.value = null
         detailError.value = '이력을 찾을 수 없습니다. 이력 목록을 다시 불러옵니다.'
         void refreshHistory()
-        return
+      } else if (status === 403) forbidden.value = true
+      else {
+        detailError.value = '저장된 결과를 불러오지 못했습니다. 다시 시도해 주세요.'
+        detailRetryable.value = true
       }
-      if (status === 403) forbidden.value = true
-      else detailError.value = '저장된 결과를 불러오지 못했습니다. 다시 시도해 주세요.'
-      selectedId.value = detail.value?.evaluationId ?? null
     } finally {
       if (version === detailVersion && !disposed) detailLoading.value = false
     }
@@ -269,16 +269,28 @@ export function useAdminEvaluation(
     detailError.value = ''
     fieldErrors.value = {}
     // 늦게 도착한 이력 상세가 실행 결과를 덮지 않게 한다.
-    cancelDetail()
+    closeDetail()
     compareController = new AbortController()
     try {
       // 서버에 저장됐을 수 있으므로 실패해도 다시 보내지 않는다.
       const result = await provider.compare(body, compareController.signal)
       if (disposed) return
       detail.value = result
-      detailSource.value = 'run'
+      resultOpen.value = true
       selectedId.value = result.evaluationId
       detailError.value = ''
+      // 목록을 다시 받지 못해도 방금 결과를 다시 열 행은 남긴다.
+      const { evaluationId, createdAt, content, status, optimized } = result
+      history.value = [
+        {
+          evaluationId,
+          createdAt,
+          content,
+          status,
+          optimizedResponseType: optimized.responseType,
+        },
+        ...history.value.filter((row) => row.evaluationId !== evaluationId),
+      ]
       void refreshHistory()
     } catch (error) {
       if (!disposed) showCompareError(error)
@@ -335,10 +347,11 @@ export function useAdminEvaluation(
     historyMoreFailed,
     historyHasMore,
     detail,
-    detailSource,
+    resultOpen,
     selectedId,
     detailLoading,
     detailError,
+    detailRetryable,
     forbidden,
     loadRooms,
     loadMoreRooms,
