@@ -118,9 +118,16 @@ const costSummary = (page: Page) => value(comparisonSummary(page), '비용').loc
 // 비교 값 한 줄이다. 화면에 보이는 쌍, 읽어 주는 문구, 비율 순서다.
 const change = (page: Page, term: string) =>
   value(comparisonSummary(page), term).locator(
-    '[aria-hidden="true"], .admin-sr-only, .eval-summary__chunk:last-child',
+    '[aria-hidden="true"], .admin-sr-only, .eval-summary__badge',
   )
 const costFigure = (page: Page) => costSummary(page).first()
+const changeBadge = (page: Page, term: string) =>
+  value(comparisonSummary(page), term).locator('.eval-summary__badge')
+const colors = (locator: Locator) =>
+  locator.evaluate((element) => {
+    const { color, backgroundColor } = getComputedStyle(element)
+    return { color, backgroundColor }
+  })
 // 카드의 모델 한 행이다. 이름, 금액, 토큰 순서의 글 줄을 준다.
 const costRow = (scope: Locator, role: string) =>
   scope.getByRole('listitem').filter({ hasText: role }).locator('p')
@@ -200,7 +207,8 @@ test('FAQ 채택 결과를 두 카드와 요약으로 보여주고 비교 요청
   ])
   await expect(costSummary(page)).toHaveCount(2)
   await expect(costSummary(page).nth(1)).toHaveText('1,000건당 기준, $0.37 절감')
-  await expect(costFigure(page)).not.toHaveClass(/eval-summary__saved--increased/)
+  // 이력 표와 같은 색 배지라 옆의 금액과 구분된다.
+  expect(await colors(changeBadge(page, '비용'))).toEqual(await colors(costBadges(page).first()))
   await expect(change(page, '응답 시간')).toHaveText([
     '8,000 ms → 1,200 ms',
     '8,000 ms에서 1,200 ms로',
@@ -375,7 +383,14 @@ test('음수 비교 수치는 비용은 손해, 응답 시간은 증가로 보�
   await run(page)
   await expect(change(page, '비용')).toHaveText(['$0.39 → $0.41', '$0.39에서 $0.41로', '5.4% 손해'])
   await expect(costSummary(page).nth(1)).toHaveText('1,000건당 기준, $0.02 손해')
-  await expect(costFigure(page)).toHaveClass(/eval-summary__saved--increased/)
+  const loss = await colors(changeBadge(page, '비용'))
+  expect(loss).toEqual(await colors(costBadges(page).first()))
+  const amount = await colors(costFigure(page).locator('[aria-hidden="true"]'))
+  expect(amount.color).not.toBe(loss.color)
+  // 응답 시간은 손익이 아니므로 모양만 같고 색은 중립이다.
+  const neutral = await colors(changeBadge(page, '응답 시간'))
+  expect(neutral.backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
+  expect(neutral.backgroundColor).not.toBe(loss.backgroundColor)
   await expect(value(comparisonSummary(page), '비용').locator('.eval-summary__totals')).toHaveCount(
     0,
   )
@@ -409,7 +424,9 @@ test('절감액과 비율이 0이면 변동 없음으로 보여준다', async ({
   await run(page)
   await expect(change(page, '비용')).toHaveText(['$0.39 → $0.39', '$0.39에서 $0.39로', '변동 없음'])
   await expect(costSummary(page).nth(1)).toHaveText('1,000건당 기준')
-  await expect(costFigure(page)).not.toHaveClass(/eval-summary__saved--increased/)
+  expect(await colors(changeBadge(page, '비용'))).toEqual(
+    await colors(changeBadge(page, '응답 시간')),
+  )
   await expect(change(page, '응답 시간')).toHaveText([
     '8,000 ms → 8,000 ms',
     '8,000 ms에서 8,000 ms로',

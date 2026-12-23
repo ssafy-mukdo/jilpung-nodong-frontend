@@ -105,7 +105,7 @@ const costSummary = computed(() => {
         formatUsdPer1000(optimized.cost?.totalCostUsd),
       ),
       label,
-      increased: kind === 'loss',
+      kind,
       note:
         kind === 'same'
           ? '1,000건당 기준'
@@ -218,15 +218,16 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
               <dt>비용</dt>
               <dd class="eval-summary__cost">
                 <template v-if="costSummary.change">
-                  <p
-                    class="eval-summary__saved"
-                    :class="{ 'eval-summary__saved--increased': costSummary.change.increased }"
-                  >
-                    <span class="eval-summary__chunk eval-summary__chunk--pair">
+                  <p class="eval-summary__saved">
+                    <span class="eval-summary__pair">
                       <span aria-hidden="true">{{ costSummary.change.shown }}</span>
                       <span class="admin-sr-only">{{ costSummary.change.spoken }}</span>
                     </span>
-                    <span class="eval-summary__chunk">{{ costSummary.change.label }}</span>
+                    <span
+                      class="eval-summary__badge"
+                      :class="`eval-summary__badge--${costSummary.change.kind}`"
+                      >{{ costSummary.change.label }}</span
+                    >
                   </p>
                   <p class="eval-hint">{{ costSummary.change.note }}</p>
                 </template>
@@ -244,11 +245,11 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
               <dt>응답 시간</dt>
               <dd>
                 <p v-if="latencySummary.change" class="eval-summary__latency">
-                  <span class="eval-summary__chunk eval-summary__chunk--pair">
+                  <span class="eval-summary__pair">
                     <span aria-hidden="true">{{ latencySummary.change.shown }}</span>
                     <span class="admin-sr-only">{{ latencySummary.change.spoken }}</span>
                   </span>
-                  <span class="eval-summary__chunk">{{ latencySummary.change.label }}</span>
+                  <span class="eval-summary__badge">{{ latencySummary.change.label }}</span>
                 </p>
                 <p v-else>비교 불가</p>
               </dd>
@@ -572,20 +573,34 @@ dt {
 .eval-summary__latency {
   display: flex;
   flex-wrap: wrap;
-  column-gap: var(--space-3);
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
 }
 .eval-summary__saved {
   font-size: var(--type-heading);
-  &--increased {
-    color: var(--danger);
-  }
 }
 // 비율은 한 덩어리로 두고, 금액 쌍은 자리가 모자랄 때만 화살표 뒤에서 줄을 바꾼다.
-.eval-summary__chunk {
+.eval-summary__pair {
   position: relative;
+}
+// 옆의 금액과 섞여 읽히지 않게 이력 표와 같은 색 배지로 나눈다.
+.eval-summary__badge {
+  border-radius: 5px;
+  padding: 4px 12px;
+  background: var(--border);
+  color: var(--text-secondary);
+  font-size: var(--type-label);
   white-space: nowrap;
-  &--pair {
-    white-space: normal;
+  .eval-summary__saved & {
+    font-size: var(--type-title);
+  }
+  &--saved {
+    background: var(--selected);
+    color: var(--selected-text);
+  }
+  &--loss {
+    background: #f7e8e8;
+    color: var(--danger);
   }
 }
 .eval-summary__totals {
