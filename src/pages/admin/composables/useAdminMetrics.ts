@@ -26,6 +26,8 @@ export function useAdminMetrics(options: { provider?: AdminMetricsProvider; now?
   const requestsError = ref('')
   const forbidden = ref(false)
   const hasMore = ref(false)
+  const firstPageSize = ref(0)
+  const canCollapse = computed(() => requests.value.length > firstPageSize.value)
   const period = computed(() => metricsPeriod(from.value, to.value))
   const periodError = computed(() =>
     period.value ? '' : '시작일과 종료일을 확인해 주세요. 시작일은 종료일보다 늦을 수 없습니다.',
@@ -36,6 +38,7 @@ export function useAdminMetrics(options: { provider?: AdminMetricsProvider; now?
     return count ? summary.value.faqResponses / count : null
   })
   let nextCursor: string | undefined
+  let firstPageCursor: string | undefined
   let summaryVersion = 0
   let requestsVersion = 0
   let summaryController = new AbortController()
@@ -99,6 +102,10 @@ export function useAdminMetrics(options: { provider?: AdminMetricsProvider; now?
       requests.value = [...merged.values()]
       hasMore.value = result.hasNext
       nextCursor = result.nextCursor ?? undefined
+      if (!append) {
+        firstPageSize.value = requests.value.length
+        firstPageCursor = nextCursor
+      }
     } catch (error) {
       if (version === requestsVersion && !disposed) {
         markForbidden(error)
@@ -120,6 +127,17 @@ export function useAdminMetrics(options: { provider?: AdminMetricsProvider; now?
   function loadMore() {
     return loadRequests(true)
   }
+  // 첫 페이지만 남긴다. 불러오던 다음 페이지가 접은 목록에 붙지 않도록 함께 취소한다.
+  function collapse() {
+    if (!canCollapse.value) return
+    requestsVersion++
+    requestsController.abort()
+    loadingMore.value = false
+    requestsError.value = ''
+    requests.value = requests.value.slice(0, firstPageSize.value)
+    nextCursor = firstPageCursor
+    hasMore.value = true
+  }
   watch([from, to], refresh)
   watch([status, responseType], () => loadRequests())
   onScopeDispose(() => {
@@ -140,6 +158,7 @@ export function useAdminMetrics(options: { provider?: AdminMetricsProvider; now?
     requestsError,
     forbidden,
     hasMore,
+    canCollapse,
     from,
     to,
     status,
@@ -148,5 +167,6 @@ export function useAdminMetrics(options: { provider?: AdminMetricsProvider; now?
     faqRatio,
     refresh,
     loadMore,
+    collapse,
   }
 }

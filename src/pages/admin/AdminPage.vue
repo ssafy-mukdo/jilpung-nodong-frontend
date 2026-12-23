@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ChevronDown, ChevronUp, Info, RefreshCw } from '@lucide/vue'
-import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
@@ -29,9 +29,11 @@ const {
   forbidden,
   periodError,
   hasMore,
+  canCollapse,
   faqRatio,
   refresh,
   loadMore,
+  collapse,
 } = useAdminMetrics({ provider: props.provider })
 const expanded = ref<Set<string>>(new Set())
 const heading = useTemplateRef<globalThis.HTMLElement>('heading')
@@ -116,7 +118,7 @@ function loadMoreRows() {
     const section = requestsSection.value
     return (
       section?.querySelector<globalThis.HTMLElement>(
-        '.admin-feedback button, .admin-requests__footer button',
+        '.admin-feedback button, .admin-requests__more',
       ) ??
       section?.querySelectorAll<globalThis.HTMLElement>('.admin-expand')[firstNewRow] ??
       section?.querySelector<globalThis.HTMLElement>('.admin-table-scroll')
@@ -125,6 +127,13 @@ function loadMoreRows() {
 }
 const summaryHeading = useTemplateRef<globalThis.HTMLElement>('summaryHeading')
 const requestsHeading = useTemplateRef<globalThis.HTMLElement>('requestsHeading')
+// 목록이 짧아지며 화면이 엉뚱한 곳에 남지 않도록 목록 맨 위로 옮긴다.
+async function collapseRows() {
+  collapse()
+  await nextTick()
+  requestsHeading.value?.focus({ preventScroll: true })
+  requestsSection.value?.scrollIntoView()
+}
 // 처음부터 다시 불러오면 다시 시도 버튼이 사라지므로 초점을 그 영역의 제목으로 옮긴다.
 function retry(title: globalThis.HTMLElement | null) {
   void keepFocus(() => title, refresh)
@@ -473,14 +482,21 @@ function retry(title: globalThis.HTMLElement | null) {
             <p>조회 기간이나 목록 필터를 변경해 주세요.</p>
           </div>
           <div v-else class="admin-requests__footer">
-            <span>{{ number(requests.length) }}건 표시</span
-            ><BaseButton
-              v-if="hasMore"
-              variant="secondary"
-              :loading="loadingMore"
-              @click="loadMoreRows"
-              >더 보기<ChevronDown :size="18" aria-hidden="true" /></BaseButton
-            ><span v-else>마지막 요청입니다.</span>
+            <span>{{ number(requests.length) }}건 표시</span>
+            <div class="admin-requests__paging">
+              <BaseButton v-if="canCollapse" variant="secondary" @click="collapseRows"
+                >접기<ChevronUp :size="18" aria-hidden="true"
+              /></BaseButton>
+              <BaseButton
+                v-if="hasMore"
+                class="admin-requests__more"
+                variant="secondary"
+                :loading="loadingMore"
+                @click="loadMoreRows"
+                >더 보기<ChevronDown :size="18" aria-hidden="true"
+              /></BaseButton>
+              <span v-else>마지막 요청입니다.</span>
+            </div>
           </div>
         </template>
       </section>
@@ -753,6 +769,7 @@ input {
   --inset: 24px;
 
   margin-block-start: 40px;
+  scroll-margin-block-start: 24px;
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   overflow: hidden;
@@ -952,7 +969,7 @@ input {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 8px;
   min-block-size: 56px;
   // 14px는 버튼 테두리 1px와 안쪽 여백 13px이다. 버튼 아이콘과 끝 문구를 펼침 아이콘 선에 맞춘다.
   padding-inline: var(--inset) calc(var(--inset) - 14px);
@@ -960,8 +977,12 @@ input {
   background: var(--sidebar);
   color: var(--text-secondary);
   font-size: var(--type-caption);
-  > span:last-child {
-    margin-inline-end: 14px;
+  .admin-requests__paging {
+    display: flex;
+    align-items: center;
+    > span {
+      margin-inline-end: 14px;
+    }
   }
   .base-button {
     --control-height: 44px;
@@ -969,6 +990,7 @@ input {
     --button-border: transparent;
     --button-hover-background: var(--selected);
     padding-inline: 13px;
+    white-space: nowrap;
   }
 }
 .admin-feedback {

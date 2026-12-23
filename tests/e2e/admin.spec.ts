@@ -208,6 +208,38 @@ test('더 보기는 표에 붙은 마지막 줄이고 화살표가 펼침 아이
   expect(Math.abs((await rightEdge(last)) - (await rightEdge(expandIcon)))).toBeLessThanOrEqual(1)
 })
 
+test('더 펼친 목록은 접어서 첫 페이지와 목록 맨 위로 돌아간다', async ({ page }) => {
+  const requests = await mockSession(page)
+  await page.setViewportSize({ width: 1360, height: 500 })
+  await page.goto('/admin')
+  const more = page.getByRole('button', { name: '더 보기', exact: true })
+  const collapse = page.getByRole('button', { name: '접기', exact: true })
+  await expect(details(page)).toHaveCount(3)
+  await expect(collapse).toHaveCount(0)
+
+  // 마지막까지 펼쳐 더 보기가 사라지면 초점은 접기가 아니라 새로 붙은 첫 행으로 간다.
+  await more.press('Enter')
+  await expect(details(page)).toHaveCount(5)
+  await expect(more).toHaveCount(0)
+  await expect(details(page).nth(3)).toBeFocused()
+
+  await collapse.click()
+  await expect(details(page)).toHaveCount(3)
+  await expect(page.getByText('3건 표시', { exact: true })).toBeVisible()
+  await expect(collapse).toHaveCount(0)
+  const heading = page.getByRole('heading', { name: '요청 내역', exact: true })
+  await expect(heading).toBeFocused()
+  await expect(heading).toBeInViewport()
+
+  await more.click()
+  await expect(details(page)).toHaveCount(5)
+  // 좁은 화면에서도 건수, 접기, 끝 문구가 한 줄에 들어간다.
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expect(page.locator('.admin-requests__footer')).toHaveCSS('height', '56px')
+  await expectNoOverflow(page)
+  expect(requests).toEqual([])
+})
+
 test('기간 오류를 표시하고 기간 변경 후 목록을 처음부터 조회한다', async ({ page }) => {
   const requests = await mockSession(page)
   await page.goto('/admin')

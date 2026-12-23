@@ -220,6 +220,50 @@ describe('admin metrics mock and composable', () => {
     expect(demo.forbidden.value).toBe(true)
   })
 
+  it('접으면 첫 페이지만 남기고 더 보기를 첫 페이지 다음부터 다시 조회한다', async () => {
+    const source = createAdminMetricsMock({ now })
+    const list = vi.fn(source.requests)
+    const demo = create({ provider: { ...source, requests: list } })
+    const more = async () => {
+      const loading = demo.loadMore()
+      await vi.runAllTimersAsync()
+      await loading
+    }
+    await vi.runAllTimersAsync()
+    const firstPage = demo.requests.value.map((row) => row.requestId)
+    expect(demo.canCollapse.value).toBe(false)
+
+    while (demo.hasMore.value) await more()
+    expect(demo.canCollapse.value).toBe(true)
+    demo.collapse()
+    expect(demo.requests.value.map((row) => row.requestId)).toEqual(firstPage)
+    expect(demo.canCollapse.value).toBe(false)
+    expect(demo.hasMore.value).toBe(true)
+
+    const secondPageQuery = list.mock.calls[1]![0]
+    await more()
+    expect(list.mock.lastCall![0]).toEqual(secondPageQuery)
+    expect(demo.requests.value.length).toBeGreaterThan(firstPage.length)
+  })
+
+  it('더 보기를 불러오는 중에 접으면 요청을 취소하고 늦은 응답을 붙이지 않는다', async () => {
+    const source = createAdminMetricsMock({ now })
+    const list = vi.fn(source.requests)
+    const demo = create({ provider: { ...source, requests: list } })
+    await vi.runAllTimersAsync()
+    void demo.loadMore()
+    await vi.runAllTimersAsync()
+    void demo.loadMore()
+    expect(demo.loadingMore.value).toBe(true)
+
+    demo.collapse()
+    expect(list.mock.lastCall![1]!.aborted).toBe(true)
+    expect(demo.loadingMore.value).toBe(false)
+    await vi.runAllTimersAsync()
+    expect(demo.requests.value).toHaveLength(20)
+    expect(demo.requestsError.value).toBe('')
+  })
+
   it('403이 아닌 오류는 권한 없음으로 보지 않고 기존 오류 문구를 남긴다', async () => {
     const demo = create({
       provider: {
