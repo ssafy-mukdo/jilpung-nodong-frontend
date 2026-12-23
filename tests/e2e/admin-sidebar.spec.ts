@@ -81,6 +81,7 @@ test('상담으로 돌아가기는 36px 한 줄이고 좁은 화면에서는 44p
   const back = sidebar(page).getByRole('link', { name: '상담으로 돌아가기' })
   const height = async () => (await back.boundingBox())?.height
   await expect.poll(height).toBe(36)
+  await expect(page.locator('.admin-sidebar__foot')).toHaveText('상담으로 돌아가기')
 
   await handle(page).focus()
   for (let step = 0; step < 3; step++) await page.keyboard.press('ArrowLeft')

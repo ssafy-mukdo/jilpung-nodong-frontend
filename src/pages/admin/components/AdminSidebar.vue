@@ -43,7 +43,6 @@ const { width, minWidth, maxWidth, startDrag, moveDrag, endDrag, resizeByKey } =
           preview ? 'UI 미리보기' : '상담으로 돌아가기'
         }}</RouterLink
       >
-      <p>질풍노동 운영 관리</p>
     </div>
     <ResizeHandle
       class="admin-sidebar__resizer"
@@ -113,11 +112,6 @@ const { width, minWidth, maxWidth, startDrag, moveDrag, endDrag, resizeByKey } =
       color: var(--brand-navy);
     }
   }
-  p {
-    margin: 4px 12px 0;
-    color: var(--text-muted);
-    font-size: var(--type-caption);
-  }
 }
 .admin-sidebar__resizer {
   inset-inline-end: -8px;
@@ -144,9 +138,6 @@ const { width, minWidth, maxWidth, startDrag, moveDrag, endDrag, resizeByKey } =
       margin: 0;
       padding: 0;
       border: 0;
-      p {
-        display: none;
-      }
     }
     // 좁은 화면에서는 손가락으로 누르기 쉽게 다른 메뉴와 같은 크기를 유지한다.
     .admin-sidebar__back {
