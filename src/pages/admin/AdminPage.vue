@@ -127,9 +127,12 @@ function loadMoreRows() {
 }
 const summaryHeading = useTemplateRef<globalThis.HTMLElement>('summaryHeading')
 const requestsHeading = useTemplateRef<globalThis.HTMLElement>('requestsHeading')
+// 사라지는 행의 상세는 닫아 다시 더 보기를 눌렀을 때 펼친 채로 나오지 않게 한다.
 // 목록이 짧아지며 화면이 엉뚱한 곳에 남지 않도록 목록 맨 위로 옮긴다.
 async function collapseRows() {
   collapse()
+  const shown = requests.value.map((request) => String(request.requestId))
+  expanded.value = new Set(shown.filter((key) => expanded.value.has(key)))
   await nextTick()
   requestsHeading.value?.focus({ preventScroll: true })
   requestsSection.value?.scrollIntoView()

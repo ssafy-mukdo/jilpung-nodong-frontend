@@ -238,6 +238,27 @@ test('더 펼친 목록은 접어서 첫 페이지와 목록 맨 위로 돌아�
   expect(requests).toEqual([])
 })
 
+test('목록을 접으면 사라지는 행의 상세만 닫는다', async ({ page }) => {
+  const requests = await mockSession(page)
+  await page.goto('/admin')
+  const more = page.getByRole('button', { name: '더 보기', exact: true })
+  await expect(details(page)).toHaveCount(3)
+  await more.click()
+  await expect(details(page)).toHaveCount(5)
+  await details(page).nth(0).click()
+  await details(page).nth(3).click()
+  await expect(details(page).nth(3)).toHaveAttribute('aria-expanded', 'true')
+
+  await page.getByRole('button', { name: '접기', exact: true }).click()
+  await expect(details(page)).toHaveCount(3)
+  await more.click()
+  await expect(details(page)).toHaveCount(5)
+  // 접은 뒤에도 보이던 첫 페이지의 상세는 그대로 둔다.
+  await expect(details(page).nth(0)).toHaveAttribute('aria-expanded', 'true')
+  await expect(details(page).nth(3)).toHaveAttribute('aria-expanded', 'false')
+  expect(requests).toEqual([])
+})
+
 test('기간 오류를 표시하고 기간 변경 후 목록을 처음부터 조회한다', async ({ page }) => {
   const requests = await mockSession(page)
   await page.goto('/admin')
