@@ -68,9 +68,9 @@ watch(
 )
 watch(draft, (value) => writeDraft(props.roomId ?? 0, value))
 const following = ref(true)
-// 입력창이 커지면 대화 영역이 줄어드므로 맨 아래를 보던 중이면 마지막 메시지를 계속 보여준다.
+// 입력창이 커지거나 안내가 생기면 마지막 메시지가 밀리므로 맨 아래를 보던 중이면 계속 보여준다.
 watch(
-  draft,
+  [draft, notice, error],
   () => {
     const element = viewport.value
     if (element && following.value) element.scrollTop = element.scrollHeight
@@ -183,7 +183,8 @@ function toggleSources(id: number) {
       tabindex="0"
       @scroll="trackScroll"
     >
-      <div v-if="isLoading" class="conversation__skeleton" aria-hidden="true">
+      <!-- 다시 받을 때 대화를 치우면 읽던 위치를 잃으므로 처음 불러올 때만 쓴다. -->
+      <div v-if="isLoading && !hasLoaded" class="conversation__skeleton" aria-hidden="true">
         <BaseSkeleton width="62%" height="60px" />
         <BaseSkeleton width="76%" height="100px" />
         <BaseSkeleton width="54%" height="60px" />

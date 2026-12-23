@@ -179,6 +179,18 @@ describe('대화 상세', () => {
     wrapper.unmount()
   })
 
+  it('이미 받은 대화를 다시 받는 동안에는 대화를 스켈레톤으로 바꾸지 않는다', async () => {
+    const current = state.current as ReturnType<typeof history>
+    const { wrapper } = setup()
+    const first = wrapper.get('article').element
+    current.isLoading.value = true
+    await flushPromises()
+    expect(wrapper.find('.conversation__skeleton').exists()).toBe(false)
+    expect(wrapper.get('article').element).toBe(first)
+    expect(wrapper.get('[aria-label="대화 내역"]').attributes('aria-busy')).toBe('true')
+    wrapper.unmount()
+  })
+
   it('최초 조회 완료 시 최신 위치로 이동하고 빈 대화를 안내한다', async () => {
     const current = state.current as ReturnType<typeof history>
     current.hasLoaded.value = false

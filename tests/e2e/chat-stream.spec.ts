@@ -150,6 +150,7 @@ async function mockStream(
               ...message(id, index % 2 === 0),
               messageId: 100 + index,
               content: (index % 2 ? question : partial + remainder).repeat(3),
+              createdAt: '2026-12-19T04:00:00Z',
             }))
           : []
       return route.fulfill({
@@ -487,6 +488,83 @@ test('새 방의 첫 답변보다 늦게 만들어진 자동 제목을 헤더와
     await expect(
       page.getByRole('navigation', { name: '상담 목록' }).getByRole('link', { name: title }),
     ).toBeVisible()
+  } finally {
+    await mock.close()
+  }
+})
+
+// Long enough for the loading state to be painted, as it is on a real network.
+async function slowHistory(page: Page) {
+  await page.route('**/api/v1/chat-rooms/1/messages*', async (route) => {
+    if (route.request().method() === 'GET') await delay(200)
+    await route.fallback()
+  })
+}
+
+test('다른 상담에 다녀온 뒤 대화 내역을 다시 받아도 최신 위치에 머문다', async ({ page }) => {
+  const mock = await mockStream(page, 'error', true)
+  try {
+    await slowHistory(page)
+    await page.goto('/chat/1')
+    await expect(page.getByRole('article')).toHaveCount(12)
+    await page.getByRole('textbox', { name: '상담할 내용' }).fill(question)
+    await page.getByRole('button', { name: '질문 전송' }).click()
+    await expect(page.getByRole('article').last()).toContainText(partial.trim())
+    mock.finish()
+    await expect(
+      page.getByRole('alert').filter({ hasText: '저장 여부를 확인하지 못했습니다' }),
+    ).toBeVisible()
+
+    await page.getByRole('link', { name: /연차 사용 문의/ }).click()
+    await expect(page.getByRole('heading', { name: '아직 대화가 없습니다' })).toBeVisible()
+    await page.getByRole('link', { name: /퇴직금 지급 문의/ }).click()
+    await expect(page.getByRole('article')).toHaveCount(13)
+    const history = page.getByRole('region', { name: '대화 내역' })
+    const toBottom = () =>
+      history.evaluate((el) => Math.round(el.scrollHeight - el.clientHeight - el.scrollTop))
+    await expect.poll(toBottom).toBeLessThan(3)
+
+    const recheck = page.getByRole('button', { name: '대화 내역 다시 확인' })
+    await page.route(
+      '**/api/v1/chat-rooms/1/messages*',
+      (route) => route.fulfill({ status: 500, json: { success: false, message: '실패' } }),
+      { times: 1 },
+    )
+    await recheck.click()
+    await expect(page.getByText('대화를 불러오지 못했습니다. 다시 시도해 주세요.')).toBeVisible()
+    await expect(page.getByRole('article')).toHaveCount(13)
+    await expect.poll(toBottom).toBeLessThan(3)
+
+    await recheck.click()
+    await expect(recheck).toHaveCount(0)
+    await expect(page.getByRole('article')).toHaveCount(13)
+    await expect.poll(toBottom).toBeLessThan(3)
+  } finally {
+    await mock.close()
+  }
+})
+
+test('답변 오류 뒤 대화 내역을 다시 받아도 위쪽을 읽던 위치를 유지한다', async ({ page }) => {
+  const mock = await mockStream(page, 'tool', true)
+  try {
+    await slowHistory(page)
+    await page.goto('/chat/1')
+    await expect(page.getByRole('article')).toHaveCount(12)
+    await page.evaluate(() => document.fonts.ready)
+    await page.getByRole('textbox', { name: '상담할 내용' }).fill(question)
+    await page.getByRole('button', { name: '질문 전송' }).click()
+    await expect(page.getByRole('article').last()).toContainText(partial.trim())
+    const history = page.getByRole('region', { name: '대화 내역' })
+    await history.evaluate((el) => {
+      el.scrollTop = 500
+      el.dispatchEvent(new Event('scroll'))
+    })
+
+    mock.finish()
+    // The partial answer disappears once the saved history has been reloaded.
+    await expect(page.getByRole('article')).toHaveCount(13)
+    await expect(history).toHaveAttribute('aria-busy', 'false')
+    await expect.poll(() => history.evaluate((el) => Math.round(el.scrollTop))).toBe(500)
   } finally {
     await mock.close()
   }
