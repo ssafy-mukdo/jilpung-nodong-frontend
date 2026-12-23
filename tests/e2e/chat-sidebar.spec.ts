@@ -137,6 +137,40 @@ test('사이드바 상단은 로고를 대화 제목과 같은 높이에 두고 
   expect((await create.boundingBox())!.height).toBeGreaterThanOrEqual(44)
 })
 
+test('상담 검색 바는 파란 외곽선 없이 부드럽게 펼쳐지고 접힌다', async ({ page }) => {
+  await mockSession(page)
+  await page.goto('/chat')
+  const panel = page.locator('#chat-room-search')
+  const input = page.getByRole('searchbox', { name: '상담 제목 검색' })
+  const transitions = () =>
+    panel.evaluate((element) => (element as HTMLElement).dataset.ran?.split(',') ?? [])
+  await panel.evaluate((element) => {
+    element.addEventListener('transitionrun', (event) => {
+      if (event.target !== element) return
+      const { dataset } = element as HTMLElement
+      const { propertyName } = event as TransitionEvent
+      dataset.ran = [dataset.ran, propertyName].filter(Boolean).join(',')
+    })
+  })
+
+  await page.getByRole('button', { name: '상담 검색', exact: true }).click()
+  await expect(input).toBeFocused()
+  await expect(input).toHaveCSS('outline-color', 'rgba(0, 0, 0, 0)')
+  await expect.poll(transitions).toEqual(['grid-template-rows', 'opacity'])
+  await expect.poll(async () => (await panel.boundingBox())!.height).toBeGreaterThan(60)
+
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  expect(await transitions()).toHaveLength(4)
+  await expect(page.getByRole('button', { name: '상담 검색', exact: true })).toBeFocused()
+
+  // 동작 줄이기 설정에서도 바로 펼쳐져 쓸 수 있어야 한다.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.getByRole('button', { name: '상담 검색', exact: true }).click()
+  await expect(input).toBeFocused()
+  await expect(panel).toHaveCSS('opacity', '1')
+})
+
 test('키보드 화살표로 16px씩 조절하고 현재 값을 알린다', async ({ page }) => {
   await mockSession(page)
   await page.goto('/chat')

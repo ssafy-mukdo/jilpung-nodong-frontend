@@ -92,7 +92,8 @@ async function toggleSearch() {
   searchOpen.value = !searchOpen.value
   if (!searchOpen.value) query.value = ''
   await nextTick()
-  if (searchOpen.value) searchInput.value?.focus()
+  // 아직 접혀 있는 검색 바가 포커스 때문에 안쪽으로 스크롤되지 않게 한다.
+  if (searchOpen.value) searchInput.value?.focus({ preventScroll: true })
   else searchButton.value?.focus()
 }
 
@@ -145,18 +146,22 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
       </button>
     </div>
 
-    <div v-show="searchOpen" id="chat-room-search" class="chat-sidebar__search" role="search">
-      <input
-        ref="searchInput"
-        v-model="query"
-        type="search"
-        placeholder="상담 제목 검색"
-        aria-label="상담 제목 검색"
-        aria-describedby="chat-room-search-hint"
-        @keydown.esc.stop.prevent="toggleSearch"
-      />
-      <p id="chat-room-search-hint">불러온 상담 제목에서 검색합니다.</p>
-    </div>
+    <Transition name="chat-sidebar__search">
+      <div v-show="searchOpen" id="chat-room-search" class="chat-sidebar__search" role="search">
+        <div class="chat-sidebar__search-body">
+          <input
+            ref="searchInput"
+            v-model="query"
+            type="search"
+            placeholder="상담 제목 검색"
+            aria-label="상담 제목 검색"
+            aria-describedby="chat-room-search-hint"
+            @keydown.esc.stop.prevent="toggleSearch"
+          />
+          <p id="chat-room-search-hint">불러온 상담 제목에서 검색합니다.</p>
+        </div>
+      </div>
+    </Transition>
 
     <p v-if="chat.isLoadingRooms && !chat.hasLoadedRooms" class="chat-sr-only" role="status">
       상담 목록을 불러오는 중입니다.
@@ -337,7 +342,23 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
 }
 
 .chat-sidebar__search {
-  margin: 0 26px var(--space-2);
+  display: grid;
+  grid-template-rows: 1fr;
+  margin-inline: 26px;
+
+  // 높이와 투명도를 함께 바꿔 아래 목록이 검색 바를 따라 움직이게 한다.
+  &-enter-active,
+  &-leave-active {
+    transition:
+      grid-template-rows var(--motion-normal) var(--motion-ease),
+      opacity var(--motion-normal) var(--motion-ease);
+  }
+
+  &-enter-from,
+  &-leave-to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
 
   input {
     inline-size: 100%;
@@ -348,17 +369,29 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
     color: var(--text-primary);
     background: var(--surface);
     line-height: 1.5;
+    transition: border-color var(--motion-fast) var(--motion-ease);
 
     &::placeholder {
       color: var(--text-muted);
     }
+
+    // 포커스는 테두리 색과 커서로 알리고, 투명 외곽선은 고대비 모드에서만 보인다.
+    &:focus-visible {
+      border-color: var(--text-secondary);
+      outline-color: transparent;
+    }
   }
 
   p {
-    margin: var(--space-1) 0 0;
+    margin: var(--space-1) 0 var(--space-2);
     color: var(--text-secondary);
     font-size: var(--type-caption);
   }
+}
+
+.chat-sidebar__search-body {
+  min-block-size: 0;
+  overflow: hidden;
 }
 
 .chat-sidebar__history {
