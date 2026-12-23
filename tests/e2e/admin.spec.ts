@@ -118,8 +118,6 @@ test('선택 상자는 화살표를 직접 그리고 글자와 겹치지 않게 
   await page.goto('/admin')
   await expectArrow('#admin-status')
   await expectArrow('#admin-type')
-  await page.goto('/dev/admin/evaluations')
-  await expectArrow('#eval-room')
 })
 
 test('요청은 시각으로 구분하고 요청 ID는 펼친 상세에서만 보여준다', async ({ page }) => {

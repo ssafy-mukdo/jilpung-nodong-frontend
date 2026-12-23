@@ -31,17 +31,17 @@ const pageOf = (ids: string[], nextCursor: string | null = null): EvaluationPage
   hasNext: nextCursor !== null,
   nextCursor,
 })
-const roomPage = (ids: number[], page = 0, totalPages = 1) => ({
+const roomPage = (ids: number[]) => ({
   content: ids.map((roomId) => ({
     roomId,
     title: `방 ${roomId}`,
     createdAt,
     updatedAt: createdAt,
   })),
-  page,
-  size: 20,
+  page: 0,
+  size: 1,
   totalElements: ids.length,
-  totalPages,
+  totalPages: ids.length,
 })
 const httpError = (status: number, data?: unknown) =>
   new AxiosError('request failed', undefined, undefined, undefined, {
@@ -67,7 +67,7 @@ function createFakes() {
       list: vi.fn<AdminEvaluationProvider['list']>(async () => pageOf(['a', 'b'])),
       detail: vi.fn<AdminEvaluationProvider['detail']>(async (id) => detailOf(id)),
     },
-    listRooms: vi.fn<typeof listChatRooms>(async () => roomPage([1, 2])),
+    listRooms: vi.fn<typeof listChatRooms>(async () => roomPage([7])),
   }
 }
 
@@ -81,33 +81,28 @@ describe('useAdminEvaluation', () => {
   async function ready(fakes = createFakes()) {
     const created = create(fakes)
     await flush()
-    created.demo.roomId.value = 1
     created.demo.content.value = '수료증 발급'
     return created
   }
   afterEach(() => scopes.splice(0).forEach((scope) => scope.stop()))
 
-  it('시작할 때 상담방과 이력의 첫 페이지를 불러오고 비교는 실행하지 않는다', async () => {
+  it('시작할 때 이력의 첫 페이지만 불러오고 상담방 조회와 비교는 하지 않는다', async () => {
     const { demo, provider, listRooms } = create()
-    expect(demo.roomsLoading.value).toBe(true)
     expect(demo.historyLoading.value).toBe(true)
     await flush()
-    expect(listRooms.mock.calls[0]!.slice(0, 2)).toEqual([0, 20])
     expect(provider.list.mock.calls[0]![0]).toEqual({ size: 20 })
-    expect(demo.rooms.value.map((room) => room.roomId)).toEqual([1, 2])
     expect(demo.history.value.map((row) => row.evaluationId)).toEqual(['a', 'b'])
-    expect(demo.roomsLoading.value).toBe(false)
     expect(demo.historyLoading.value).toBe(false)
+    expect(listRooms).not.toHaveBeenCalled()
     expect(provider.compare).not.toHaveBeenCalled()
   })
 
   it('질문은 trim 후 1자 이상 2,000자 이하만 보내고 처음에는 오류를 띄우지 않는다', async () => {
-    const { demo, provider } = create()
+    const { demo, provider, listRooms } = create()
     await flush()
     expect(demo.contentError.value).toBe('')
     expect(demo.canCompare.value).toBe(false)
 
-    demo.roomId.value = 1
     demo.content.value = '   '
     expect(demo.contentError.value).toBe('질문을 입력해 주세요.')
     expect(demo.canCompare.value).toBe(false)
@@ -125,15 +120,79 @@ describe('useAdminEvaluation', () => {
     expect(demo.contentLength.value).toBe(2000)
     expect(demo.contentError.value).toBe('')
     expect(demo.canCompare.value).toBe(true)
-
-    demo.roomId.value = null
-    expect(demo.canCompare.value).toBe(false)
+    expect(listRooms).not.toHaveBeenCalled()
     await demo.compare()
+    expect(provider.compare.mock.calls[0]![0]).toEqual({ roomId: 7, content: '가'.repeat(2000) })
+  })
+
+  it('비교를 실행할 때마다 가장 최근 상담방을 새로 조회해 roomId로 보낸다', async () => {
+    const { demo, provider, listRooms } = await ready()
+    await demo.compare()
+    listRooms.mockResolvedValueOnce(roomPage([9]))
+    await demo.compare()
+    expect(listRooms.mock.calls.map((call) => call.slice(0, 2))).toEqual([
+      [0, 1],
+      [0, 1],
+    ])
+    expect(provider.compare.mock.calls.map((call) => call[0].roomId)).toEqual([7, 9])
+  })
+
+  it('상담방이 없으면 비교를 보내지 않고 알려 주며 다음 실행에서 지운다', async () => {
+    const { demo, provider, listRooms } = await ready()
+    listRooms.mockResolvedValueOnce(roomPage([]))
+    await demo.compare()
+    expect(demo.needsRoom.value).toBe(true)
+    expect(demo.compareError.value).toBe('')
+    expect(demo.comparing.value).toBe(false)
     expect(provider.compare).not.toHaveBeenCalled()
 
-    demo.roomId.value = 2
     await demo.compare()
-    expect(provider.compare.mock.calls[0]![0]).toEqual({ roomId: 2, content: '가'.repeat(2000) })
+    expect(demo.needsRoom.value).toBe(false)
+    expect(provider.compare).toHaveBeenCalledTimes(1)
+  })
+
+  const startFailed = '비교를 시작하지 못했습니다. 다시 실행해 주세요.'
+  it.each<[string, unknown]>([
+    ['500', httpError(500)],
+    ['401', httpError(401)],
+    ['코드 없는 403', httpError(403)],
+    ['연결 실패', new AxiosError('Network Error', 'ERR_NETWORK')],
+    ['시간 초과', new AxiosError('timeout', 'ECONNABORTED')],
+    ['형식이 다른 응답', new Error('채팅방 목록을 확인할 수 없습니다.')],
+  ])('상담방 조회 실패(%s)는 비교를 보내지 않고 다시 실행을 안내한다', async (_name, error) => {
+    const { demo, provider, listRooms } = await ready()
+    listRooms.mockRejectedValueOnce(error)
+    await demo.compare()
+    expect(demo.compareError.value).toBe(startFailed)
+    expect(demo.comparing.value).toBe(false)
+    expect(demo.forbidden.value).toBe(false)
+    expect(demo.needsRoom.value).toBe(false)
+    expect(provider.compare).not.toHaveBeenCalled()
+    expect(provider.list).toHaveBeenCalledTimes(1)
+  })
+
+  it('상담방 조회의 FORBIDDEN은 권한 없음으로 바꾼다', async () => {
+    const { demo, provider, listRooms } = await ready()
+    listRooms.mockRejectedValueOnce(httpError(403, { errorCode: 'FORBIDDEN' }))
+    await demo.compare()
+    expect(demo.forbidden.value).toBe(true)
+    expect(demo.compareError.value).toBe('')
+    expect(provider.compare).not.toHaveBeenCalled()
+  })
+
+  it('상담방을 조회하는 동안에도 실행 중이라 다시 실행하지 않는다', async () => {
+    const fakes = createFakes()
+    const rooms = deferred<ReturnType<typeof roomPage>>()
+    fakes.listRooms.mockReturnValueOnce(rooms.promise)
+    const { demo, provider, listRooms } = await ready(fakes)
+    const first = demo.compare()
+    expect(demo.comparing.value).toBe(true)
+    expect(demo.canCompare.value).toBe(false)
+    const second = demo.compare()
+    rooms.resolve(roomPage([7]))
+    await Promise.all([first, second])
+    expect(listRooms).toHaveBeenCalledTimes(1)
+    expect(provider.compare).toHaveBeenCalledTimes(1)
   })
 
   it('연달아 눌러도 한 번만 보내고 성공하면 결과 패널을 열고 새 행을 앞에 넣은 뒤 이력을 갱신한다', async () => {
@@ -195,13 +254,9 @@ describe('useAdminEvaluation', () => {
       new AxiosError('Network Error', 'ERR_NETWORK'),
       '서버에 연결하지 못했습니다. 비교가 저장됐는지 알 수 없으니 내 비교 이력을 새로고침해 확인해 주세요.',
     ],
-    ['400', httpError(400), '입력값을 확인해 주세요. 질문 길이와 선택한 상담방을 확인해 주세요.'],
+    ['400', httpError(400), '입력값을 확인해 주세요. 질문 길이를 확인해 주세요.'],
     ['401', httpError(401), '로그인이 만료되었습니다. 다시 로그인해 주세요.'],
-    [
-      '403',
-      httpError(403),
-      '비교를 실행할 권한이 없습니다. 관리자 권한과 본인 상담방인지 확인해 주세요.',
-    ],
+    ['403', httpError(403), '비교를 실행할 권한이 없습니다. 관리자 권한을 확인해 주세요.'],
     ['404 코드 없음', httpError(404), apiMissing],
     ['404 NOT_FOUND', httpError(404, { errorCode: 'NOT_FOUND' }), apiMissing],
     ['404 HTML 본문', httpError(404, '<html></html>'), apiMissing],
@@ -216,24 +271,24 @@ describe('useAdminEvaluation', () => {
     expect(provider.compare).toHaveBeenCalledTimes(1)
     expect(provider.list).toHaveBeenCalledTimes(1)
     expect(listRooms).toHaveBeenCalledTimes(1)
-    expect(demo.roomId.value).toBe(1)
     expect(demo.comparing.value).toBe(false)
     expect(demo.forbidden.value).toBe(false)
     expect(demo.detail.value).toBeNull()
     expect(demo.resultOpen.value).toBe(false)
   })
 
-  it('비교의 CHAT_ROOM_FORBIDDEN은 상담방 선택을 풀고 목록을 새로 불러온다', async () => {
+  it.each([
+    [403, 'CHAT_ROOM_FORBIDDEN'],
+    [404, 'CHAT_ROOM_NOT_FOUND'],
+  ])('비교의 %i %s는 상담방을 다시 조회하도록 다시 실행을 안내한다', async (status, errorCode) => {
     const { demo, provider, listRooms } = await ready()
-    provider.compare.mockRejectedValue(httpError(403, { errorCode: 'CHAT_ROOM_FORBIDDEN' }))
+    provider.compare.mockRejectedValueOnce(httpError(status, { errorCode }))
     await demo.compare()
-    await flush()
-    expect(demo.compareError.value).toBe(
-      '본인 상담방만 사용할 수 있습니다. 상담방 목록을 다시 불러옵니다.',
-    )
-    expect(demo.roomId.value).toBeNull()
-    expect(listRooms).toHaveBeenCalledTimes(2)
+    expect(demo.compareError.value).toBe(startFailed)
     expect(demo.forbidden.value).toBe(false)
+    expect(listRooms).toHaveBeenCalledTimes(1)
+    await demo.compare()
+    expect(listRooms).toHaveBeenCalledTimes(2)
   })
 
   it('비교의 FORBIDDEN은 목록과 상세의 403처럼 권한 없음으로 바꾼다', async () => {
@@ -258,16 +313,13 @@ describe('useAdminEvaluation', () => {
     expect(demo.canCompare.value).toBe(true)
   })
 
-  it('400 항목별 오류는 해당 값을 바꾸면 그 항목 것만 지운다', async () => {
+  it('400 항목별 오류는 질문을 고치면 지운다', async () => {
     const { demo, provider } = await ready()
-    const errors = { content: '질문을 확인해 주세요.', roomId: 'must not be null' }
+    const errors = { content: '질문을 확인해 주세요.' }
     provider.compare.mockRejectedValueOnce(httpError(400, { errors }))
     await demo.compare()
-    const roomMessage = '상담방을 다시 선택해 주세요.'
-    expect(demo.fieldErrors.value).toEqual({ content: errors.content, roomId: roomMessage })
+    expect(demo.fieldErrors.value).toEqual(errors)
     demo.content.value = '수료증 재발급'
-    expect(demo.fieldErrors.value).toEqual({ roomId: roomMessage })
-    demo.roomId.value = 2
     expect(demo.fieldErrors.value).toEqual({})
   })
 
@@ -276,9 +328,7 @@ describe('useAdminEvaluation', () => {
     provider.compare.mockRejectedValueOnce(httpError(400, { errors: null }))
     await demo.compare()
     expect(demo.fieldErrors.value).toEqual({})
-    expect(demo.compareError.value).toBe(
-      '입력값을 확인해 주세요. 질문 길이와 선택한 상담방을 확인해 주세요.',
-    )
+    expect(demo.compareError.value).toBe('입력값을 확인해 주세요. 질문 길이를 확인해 주세요.')
   })
 
   it('400은 항목별 오류를 담고 다음 실행에서 지운다', async () => {
@@ -290,73 +340,6 @@ describe('useAdminEvaluation', () => {
     await demo.compare()
     expect(demo.fieldErrors.value).toEqual({})
     expect(demo.compareError.value).toBe('')
-  })
-
-  const roomNotFound = () => httpError(404, { errorCode: 'CHAT_ROOM_NOT_FOUND' })
-
-  it('비교의 CHAT_ROOM_NOT_FOUND는 상담방 선택을 풀고 목록을 새로 불러온다', async () => {
-    const { demo, provider, listRooms } = await ready()
-    provider.compare.mockRejectedValue(roomNotFound())
-    listRooms.mockResolvedValueOnce(roomPage([2]))
-    await demo.compare()
-    await flush()
-    expect(demo.compareError.value).toBe(
-      '상담방을 찾을 수 없습니다. 상담방 목록을 다시 불러옵니다.',
-    )
-    expect(demo.roomId.value).toBeNull()
-    expect(listRooms).toHaveBeenCalledTimes(2)
-    expect(demo.rooms.value.map((room) => room.roomId)).toEqual([2])
-  })
-
-  it('비교 404 뒤 상담방 재조회가 실패해도 다시 불러와 복구한다', async () => {
-    const { demo, provider, listRooms } = await ready()
-    provider.compare.mockRejectedValue(roomNotFound())
-    listRooms.mockRejectedValueOnce(new Error('연결 실패'))
-    await demo.compare()
-    await flush()
-    expect(demo.roomsError.value).toBe('상담방 목록을 불러오지 못했습니다. 다시 시도해 주세요.')
-    expect(demo.roomsMoreFailed.value).toBe(false)
-    listRooms.mockResolvedValueOnce(roomPage([2]))
-    await demo.loadRooms()
-    expect(demo.roomsError.value).toBe('')
-    expect(demo.rooms.value.map((room) => room.roomId)).toEqual([2])
-  })
-
-  it('상담방 더보기 실패는 첫 페이지 실패와 구분한다', async () => {
-    const fakes = createFakes()
-    fakes.listRooms.mockResolvedValueOnce(roomPage([1, 2], 0, 2))
-    const { demo, listRooms } = create(fakes)
-    await flush()
-    listRooms.mockRejectedValueOnce(new Error('연결 실패'))
-    await demo.loadMoreRooms()
-    expect(demo.roomsMoreFailed.value).toBe(true)
-    listRooms.mockRejectedValueOnce(new Error('연결 실패'))
-    await demo.loadRooms()
-    expect(demo.roomsMoreFailed.value).toBe(false)
-  })
-
-  it('상담방은 이어 붙이며 중복을 빼고, 새로 불러온 목록에 없는 선택은 해제한다', async () => {
-    const fakes = createFakes()
-    fakes.listRooms.mockResolvedValueOnce(roomPage([1, 2], 0, 2))
-    const { demo, listRooms } = create(fakes)
-    await flush()
-    expect(demo.roomsHasMore.value).toBe(true)
-    listRooms.mockResolvedValueOnce(roomPage([2, 3], 1, 2))
-    await demo.loadMoreRooms()
-    expect(listRooms.mock.calls[1]!.slice(0, 2)).toEqual([1, 20])
-    expect(demo.rooms.value.map((room) => room.roomId)).toEqual([1, 2, 3])
-    expect(demo.roomsHasMore.value).toBe(false)
-    await demo.loadMoreRooms()
-    expect(listRooms).toHaveBeenCalledTimes(2)
-
-    demo.roomId.value = 3
-    listRooms.mockRejectedValueOnce(new Error('연결 실패'))
-    await demo.loadRooms()
-    expect(demo.roomsError.value).toBe('상담방 목록을 불러오지 못했습니다. 다시 시도해 주세요.')
-    expect(demo.roomId.value).toBe(3)
-    await demo.loadRooms()
-    expect(demo.roomsError.value).toBe('')
-    expect(demo.roomId.value).toBeNull()
   })
 
   it.each([
@@ -579,38 +562,45 @@ describe('useAdminEvaluation', () => {
   })
 
   it('화면을 벗어나면 진행 중인 요청을 모두 취소하고 늦은 응답을 버린다', async () => {
-    const fakes = createFakes()
-    const rooms = deferred<ReturnType<typeof roomPage>>()
     const page = deferred<EvaluationPage>()
     const detail = deferred<EvaluationDetail>()
     const run = deferred<EvaluationDetail>()
-    const { demo, provider, listRooms } = await ready(fakes)
-    listRooms.mockReturnValueOnce(rooms.promise)
+    const { demo, provider } = await ready()
     provider.list.mockReturnValueOnce(page.promise)
     provider.detail.mockReturnValueOnce(detail.promise)
     provider.compare.mockReturnValueOnce(run.promise)
-    void demo.loadRooms()
     void demo.refreshHistory()
     void demo.openDetail('a')
     const detailSignal = provider.detail.mock.calls[0]![1]!
     void demo.compare()
     // 비교를 시작하면 상세 요청이 먼저 취소되므로 따로 확인한다.
     expect(detailSignal.aborted).toBe(true)
+    await flush()
 
     scopes.at(-1)!.stop()
-    expect(listRooms.mock.calls.at(-1)![2]!.aborted).toBe(true)
     expect(provider.list.mock.calls.at(-1)![1]!.aborted).toBe(true)
     expect(provider.compare.mock.calls[0]![1]!.aborted).toBe(true)
 
-    rooms.resolve(roomPage([9]))
     page.resolve(pageOf(['late']))
     detail.resolve(detailOf('a'))
     run.resolve(detailOf('run'))
     await flush()
-    expect(demo.rooms.value.map((room) => room.roomId)).toEqual([1, 2])
     expect(demo.history.value.map((row) => row.evaluationId)).toEqual(['a', 'b'])
     expect(demo.detail.value).toBeNull()
     expect(provider.list).toHaveBeenCalledTimes(2)
+  })
+
+  it('상담방 조회 중에 화면을 벗어나면 취소하고 비교를 보내지 않는다', async () => {
+    const fakes = createFakes()
+    const rooms = deferred<ReturnType<typeof roomPage>>()
+    fakes.listRooms.mockReturnValueOnce(rooms.promise)
+    const { demo, provider, listRooms } = await ready(fakes)
+    const comparing = demo.compare()
+    scopes.at(-1)!.stop()
+    expect(listRooms.mock.calls[0]![2]!.aborted).toBe(true)
+    rooms.resolve(roomPage([7]))
+    await comparing
+    expect(provider.compare).not.toHaveBeenCalled()
   })
 
   it('화면을 벗어나면 조회 중인 상세 요청도 취소한다', async () => {

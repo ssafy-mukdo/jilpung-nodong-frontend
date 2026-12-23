@@ -29,18 +29,13 @@ const route = useRoute()
 const router = useRouter()
 const preview = computed(() => route.name === 'admin-evaluation-preview')
 const {
-  rooms,
-  roomsLoading,
-  roomsError,
-  roomsMoreFailed,
-  roomsHasMore,
-  roomId,
   content,
   contentLength,
   contentError,
   canCompare,
   comparing,
   compareError,
+  needsRoom,
   fieldErrors,
   history,
   historyLoading,
@@ -55,8 +50,6 @@ const {
   detailError,
   detailRetryable,
   forbidden,
-  loadRooms,
-  loadMoreRooms,
   compare,
   refreshHistory,
   loadMoreHistory,
@@ -78,9 +71,6 @@ function selectHistory(evaluationId: string, event: globalThis.Event) {
 }
 
 // 끼워 넣거나 aria-busy 안에 둔 안내는 읽히지 않을 수 있어 바깥의 상시 status에서 알린다.
-const roomsAnnouncement = computed(() =>
-  roomsLoading.value && !rooms.value.length ? '상담방 목록을 불러오는 중입니다.' : '',
-)
 const compareAnnouncement = computed(() =>
   comparing.value ? '두 방식으로 답변을 만드는 중입니다. 최대 2분 30초가 걸릴 수 있습니다.' : '',
 )
@@ -89,20 +79,13 @@ const historyAnnouncement = computed(() =>
 )
 
 const keepFocus = useKeepFocus()
-const roomSelect = useTemplateRef<globalThis.HTMLSelectElement>('roomSelect')
-function pressRoomButton(load: () => unknown) {
-  void keepFocus(() => roomSelect.value, load)
-}
 const runButton = useTemplateRef<InstanceType<typeof BaseButton>>('runButton')
 const runNotice = useTemplateRef<globalThis.HTMLElement>('runNotice')
 function runCompare() {
   const button = runButton.value!.$el as globalThis.HTMLButtonElement
   opener = button
-  // 실행 버튼이 잠기면 안내로 옮긴다. 실패 뒤에도 잠겨 있으면 상담방을 다시 골라야 한다.
-  void keepFocus(() => {
-    if (comparing.value) return runNotice.value
-    return button.disabled ? roomSelect.value : button
-  }, compare)
+  // 실행 버튼이 잠기면 안내로 옮기고, 실패하면 되돌린다.
+  void keepFocus(() => (comparing.value ? runNotice.value : button), compare)
 }
 const historySection = useTemplateRef<globalThis.HTMLElement>('historySection')
 const historyHeading = useTemplateRef<globalThis.HTMLElement>('historyHeading')
@@ -163,55 +146,12 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
         >
       </p>
 
-      <p class="admin-sr-only" role="status">{{ roomsAnnouncement }}</p>
       <p class="admin-sr-only" role="status">{{ compareAnnouncement }}</p>
       <section class="eval-section" aria-labelledby="eval-form-heading">
         <div class="eval-section__heading">
           <h2 id="eval-form-heading">새 비교</h2>
         </div>
         <form class="eval-form" novalidate @submit.prevent="runCompare">
-          <div class="eval-field">
-            <label for="eval-room">상담방</label>
-            <select
-              id="eval-room"
-              ref="roomSelect"
-              v-model="roomId"
-              :disabled="comparing"
-              :aria-invalid="fieldErrors.roomId ? true : undefined"
-              :aria-describedby="fieldErrors.roomId ? 'eval-room-error' : undefined"
-            >
-              <option :value="null" disabled>상담방을 선택해 주세요.</option>
-              <option v-for="room in rooms" :key="room.roomId" :value="room.roomId">
-                {{ room.title }}
-              </option>
-            </select>
-            <p v-if="fieldErrors.roomId" id="eval-room-error" class="admin-error" role="alert">
-              {{ fieldErrors.roomId }}
-            </p>
-            <p v-if="roomsAnnouncement" class="eval-hint" aria-hidden="true">
-              {{ roomsAnnouncement }}
-            </p>
-            <p v-if="roomsError" class="admin-error" role="alert">{{ roomsError }}</p>
-            <BaseButton
-              v-if="roomsError && !roomsMoreFailed"
-              variant="secondary"
-              :disabled="comparing"
-              @click="pressRoomButton(loadRooms)"
-              >상담방 다시 불러오기</BaseButton
-            >
-            <p v-if="!roomsLoading && !roomsError && !rooms.length" class="eval-hint">
-              먼저 상담 화면에서 상담방을 만들어 주세요.
-              <RouterLink :to="{ name: 'chat' }">상담 화면으로 이동</RouterLink>
-            </p>
-            <BaseButton
-              v-if="roomsHasMore"
-              variant="secondary"
-              :loading="roomsLoading"
-              :disabled="comparing"
-              @click="pressRoomButton(loadMoreRooms)"
-              >상담방 더 보기</BaseButton
-            >
-          </div>
           <div class="eval-field">
             <label for="eval-content">질문</label>
             <textarea
@@ -251,6 +191,10 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
               {{ compareAnnouncement }}
             </p>
           </div>
+          <p v-if="needsRoom" class="admin-error" role="alert">
+            비교하려면 상담이 하나 이상 필요합니다.
+            <RouterLink :to="{ name: 'chat' }">상담 화면으로 이동</RouterLink>
+          </p>
           <p v-if="compareError" class="admin-error" role="alert">{{ compareError }}</p>
         </form>
       </section>
@@ -461,19 +405,17 @@ label {
   font-size: var(--type-caption);
   font-weight: 600;
 }
-select,
 textarea {
   inline-size: 100%;
   min-inline-size: 0;
   min-block-size: 44px;
   border: 1px solid var(--outline);
   border-radius: var(--radius-control);
-  // 축약형은 전역 select의 화살표와 오른쪽 자리를 덮어쓴다.
-  padding-block: 8px;
-  padding-inline-start: 12px;
+  padding: 8px 12px;
   background-color: var(--surface);
   color: var(--text-primary);
   font-size: var(--type-label);
+  resize: vertical;
   &[aria-invalid='true'] {
     border-color: var(--danger);
   }
@@ -482,10 +424,6 @@ textarea {
     color: var(--text-muted);
     cursor: not-allowed;
   }
-}
-textarea {
-  padding-inline-end: 12px;
-  resize: vertical;
 }
 .eval-form__run {
   display: flex;

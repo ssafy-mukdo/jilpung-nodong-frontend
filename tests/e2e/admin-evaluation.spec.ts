@@ -13,7 +13,6 @@ import {
   largeCostDetail,
   longDetail,
   longHistoryPage,
-  longRoomsPage,
   noCostDetail,
   olderRow,
   partialDetail,
@@ -92,7 +91,6 @@ async function mockApi(
   return { unexpected, of: (key: string) => calls.filter((call) => call.key === key) }
 }
 
-const roomSelect = (page: Page) => page.getByRole('combobox', { name: '상담방', exact: true })
 const questionBox = (page: Page) => page.getByRole('textbox', { name: '질문', exact: true })
 const runButton = (page: Page) => page.getByRole('button', { name: '비교 실행', exact: true })
 const card = (page: Page, name: string) => page.getByRole('article', { name, exact: true })
@@ -132,7 +130,6 @@ async function open(page: Page) {
 }
 
 async function run(page: Page, content = question) {
-  await roomSelect(page).selectOption(String(room.roomId))
   await questionBox(page).fill(content)
   await runButton(page).click()
 }
@@ -141,6 +138,8 @@ test('FAQ 채택 결과를 두 카드와 요약으로 보여주고 비교 요청
   const api = await mockApi(page)
   await open(page)
   await expect(historyButtons(page)).toHaveCount(2)
+  await expect(page.getByRole('combobox')).toHaveCount(0)
+  expect(api.of(ROOMS)).toHaveLength(0)
   await run(page, `  ${question}  \n`)
 
   const baseline = card(page, BASELINE)
@@ -220,6 +219,7 @@ test('FAQ 채택 결과를 두 카드와 요약으로 보여주고 비교 요청
 
   await expect.poll(() => api.of(LIST).length).toBe(2)
   expect(api.of(LIST)[1]!.query).toEqual({ size: '20' })
+  expect(api.of(ROOMS).map((call) => call.query)).toEqual([{ page: '0', size: '1' }])
   expect(api.of(COMPARE).map((call) => call.body)).toEqual([
     { roomId: room.roomId, content: question },
   ])
@@ -230,7 +230,6 @@ test('실행 중에는 입력과 버튼이 잠기고 로딩 표시가 하나만 
   let pending: Route | undefined
   await mockApi(page, {
     handlers: {
-      [ROOMS]: reply({ ...roomsPage, totalElements: 22, totalPages: 2 }),
       [LIST]: reply(firstHistoryPage),
       [COMPARE]: (route) => {
         pending = route
@@ -255,11 +254,9 @@ test('실행 중에는 입력과 버튼이 잠기고 로딩 표시가 하나만 
   expect((await runNotice(page).boundingBox())!.x).toBeGreaterThan(buttonBox.x + buttonBox.width)
   await expect(resultPanel(page)).toBeHidden()
   await expect(page.getByRole('article')).toHaveCount(0)
-  await expect(roomSelect(page)).toBeDisabled()
   await expect(questionBox(page)).toBeDisabled()
   await expect(runButton(page)).toBeDisabled()
   const controls = [
-    page.getByRole('button', { name: '상담방 더 보기', exact: true }),
     page.getByRole('button', { name: '더 보기', exact: true }),
     page.getByRole('button', { name: '새로고침', exact: true }),
     historyButtons(page).first(),
@@ -272,7 +269,6 @@ test('실행 중에는 입력과 버튼이 잠기고 로딩 표시가 하나만 
   await expect(card(page, BASELINE)).toBeVisible()
   await expect(status).toHaveCount(0)
   await expect(runNotice(page)).toHaveCount(0)
-  await expect(roomSelect(page)).toBeEnabled()
   await expect(questionBox(page)).toBeEnabled()
   await expect(runButton(page)).toBeEnabled()
   for (const control of controls) await expect(control).toBeEnabled()
@@ -801,20 +797,19 @@ test('400이면 서버의 필드 오류를 해당 입력에 연결해 보여준�
   await open(page)
   await run(page)
   await expect(page.getByText('서버가 거절한 질문입니다.')).toBeVisible()
-  await expect(page.getByText('상담방을 다시 선택해 주세요.')).toBeVisible()
+  // 고를 입력이 없는 roomId 오류 문구는 그대로 보여주지 않는다.
   await expect(page.getByText('must not be null')).toHaveCount(0)
-  await expect(page.getByText('입력값을 확인해 주세요. 질문 길이와')).toBeVisible()
+  await expect(
+    page.getByText('입력값을 확인해 주세요. 질문 길이를 확인해 주세요.', { exact: true }),
+  ).toBeVisible()
   await expect(questionBox(page)).toHaveAttribute('aria-invalid', 'true')
   await expect(questionBox(page)).toHaveAccessibleDescription(/서버가 거절한 질문입니다/)
-  await expect(roomSelect(page)).toHaveAttribute('aria-invalid', 'true')
-  await expect(roomSelect(page)).toHaveAccessibleDescription(/상담방을 다시 선택해 주세요/)
   expect(api.of(COMPARE)).toHaveLength(1)
 })
 
 test('2,000자를 넘기면 오류를 보이고 실행할 수 없다', async ({ page }) => {
   const api = await mockApi(page)
   await open(page)
-  await roomSelect(page).selectOption(String(room.roomId))
   await questionBox(page).fill('가'.repeat(2001))
   await expect(page.getByText('2,001 / 2,000')).toBeVisible()
   await expect(page.getByRole('alert')).toHaveText('질문은 2,000자 이내로 입력해 주세요.')
@@ -836,20 +831,23 @@ test('비교 실행이 FORBIDDEN이면 권한 안내로 이동한다', async ({ 
   await expect(page).toHaveURL(/\/403$/)
 })
 
-test('비교 실행이 CHAT_ROOM_FORBIDDEN이면 화면에 남아 상담방 목록을 새로 받는다', async ({
-  page,
-}) => {
-  const api = await mockApi(page, { handlers: { [COMPARE]: answer(403, roomForbidden) } })
-  await open(page)
-  await run(page)
-  await expect(page.getByRole('alert')).toHaveText(
-    '본인 상담방만 사용할 수 있습니다. 상담방 목록을 다시 불러옵니다.',
-  )
-  await expect.poll(() => api.of(ROOMS).length).toBe(2)
-  await expect(page).toHaveURL(/\/admin\/evaluations$/)
-  await expect(roomSelect(page).locator('option:checked')).toHaveText('상담방을 선택해 주세요.')
-  expect(api.of(COMPARE)).toHaveLength(1)
-})
+for (const [status, body] of [
+  [403, roomForbidden],
+  [404, roomNotFound],
+] as const) {
+  test(`비교 실행이 ${body.errorCode}면 화면에 남아 다시 실행을 안내한다`, async ({ page }) => {
+    const api = await mockApi(page, { handlers: { [COMPARE]: answer(status, body) } })
+    await open(page)
+    await run(page)
+    await expect(page.getByRole('alert')).toHaveText(
+      '비교를 시작하지 못했습니다. 다시 실행해 주세요.',
+    )
+    await expect(page).toHaveURL(/\/admin\/evaluations$/)
+    await expect(runButton(page)).toBeFocused()
+    expect(api.of(ROOMS)).toHaveLength(1)
+    expect(api.of(COMPARE)).toHaveLength(1)
+  })
+}
 
 test('이력 상세가 EVALUATION_NOT_FOUND면 패널에 안내만 보이고 목록을 새로 받는다', async ({
   page,
@@ -884,9 +882,7 @@ test('이력 상세가 EVALUATION_NOT_FOUND면 패널에 안내만 보이고 목
   await expect(historyHeading(page)).toBeFocused()
 })
 
-test('비교 실행의 404에 errorCode가 없으면 선택을 남기고 배포 상태를 안내한다', async ({
-  page,
-}) => {
+test('비교 실행의 404에 errorCode가 없으면 배포 상태를 안내한다', async ({ page }) => {
   const api = await mockApi(page, {
     handlers: { [COMPARE]: (route) => route.fulfill({ status: 404, body: '' }) },
   })
@@ -895,54 +891,48 @@ test('비교 실행의 404에 errorCode가 없으면 선택을 남기고 배포 
   await expect(page.getByRole('alert')).toHaveText(
     '답변 비교 API를 찾을 수 없습니다. 서버 배포 상태를 확인해 주세요.',
   )
-  await expect(roomSelect(page)).toHaveValue(String(room.roomId))
   await expect(runButton(page)).toBeEnabled()
   expect(api.of(ROOMS)).toHaveLength(1)
 })
 
-test('비교 실행이 CHAT_ROOM_NOT_FOUND면 선택을 비우고 상담방 목록을 새로 받는다', async ({
-  page,
-}) => {
-  const api = await mockApi(page, { handlers: { [COMPARE]: answer(404, roomNotFound) } })
-  await open(page)
-  await run(page)
-  await expect(page.getByRole('alert')).toHaveText(
-    '상담방을 찾을 수 없습니다. 상담방 목록을 다시 불러옵니다.',
-  )
-  await expect.poll(() => api.of(ROOMS).length).toBe(2)
-  await expect(roomSelect(page).locator('option:checked')).toHaveText('상담방을 선택해 주세요.')
-  await expect(runButton(page)).toBeDisabled()
-  // 실행 버튼을 다시 누를 수 없으면 고쳐야 하는 상담방 선택으로 돌아간다.
-  await expect(roomSelect(page)).toBeFocused()
-})
-
-test('비교 404 뒤 상담방 목록 재조회가 실패하면 다시 불러올 수 있다', async ({ page }) => {
-  const remaining = roomsPage.content[1]!
-  let roomRequests = 0
+test('상담이 없으면 비교를 보내지 않고 상담 화면 링크를 안내한다', async ({ page }) => {
   const api = await mockApi(page, {
     handlers: {
-      [COMPARE]: answer(404, roomNotFound),
-      [ROOMS]: (route) => {
-        roomRequests += 1
-        if (roomRequests === 1) return reply(roomsPage)(route)
-        if (roomRequests === 2) return refuse(500)(route)
-        return reply({ ...roomsPage, content: [remaining], totalElements: 1 })(route)
-      },
+      [ROOMS]: reply({ ...roomsPage, content: [], totalElements: 0, totalPages: 0 }),
     },
   })
   await open(page)
   await run(page)
-  const failure = page.getByText('상담방 목록을 불러오지 못했습니다. 다시 시도해 주세요.')
-  await expect(failure).toBeVisible()
-  await expect(roomSelect(page).locator('option')).toHaveCount(3)
-  await page.getByRole('button', { name: '상담방 다시 불러오기', exact: true }).click()
-  await expect(roomSelect(page).locator('option')).toHaveText([
-    '상담방을 선택해 주세요.',
-    remaining.title,
-  ])
-  await expect(roomSelect(page)).toBeFocused()
-  await expect(failure).toHaveCount(0)
-  expect(api.of(ROOMS)).toHaveLength(3)
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText('비교하려면 상담이 하나 이상 필요합니다.')
+  await expect(alert.getByRole('link', { name: '상담 화면으로 이동' })).toHaveAttribute(
+    'href',
+    '/chat',
+  )
+  await expect(runButton(page)).toBeFocused()
+  await expect(resultPanel(page)).toBeHidden()
+  expect(api.of(COMPARE)).toHaveLength(0)
+  expect(api.unexpected).toEqual([])
+})
+
+test('상담방 조회가 실패하면 비교를 보내지 않고 다시 실행하면 보낸다', async ({ page }) => {
+  let roomRequests = 0
+  const api = await mockApi(page, {
+    handlers: {
+      [ROOMS]: (route) => (++roomRequests === 1 ? refuse(500)(route) : reply(roomsPage)(route)),
+    },
+  })
+  await open(page)
+  await run(page)
+  await expect(page.getByRole('alert')).toHaveText(
+    '비교를 시작하지 못했습니다. 다시 실행해 주세요.',
+  )
+  await expect(runButton(page)).toBeFocused()
+  expect(api.of(COMPARE)).toHaveLength(0)
+  await runButton(page).press('Enter')
+  await expect(card(page, BASELINE)).toBeVisible()
+  expect(api.of(ROOMS)).toHaveLength(2)
+  expect(api.of(COMPARE)).toHaveLength(1)
 })
 
 test('비교 실행이 401이면 토큰을 재발급한 뒤 한 번만 다시 보낸다', async ({ page }) => {
@@ -1028,7 +1018,6 @@ test('375px 폭에서 긴 내용이 있어도 가로로 넘치지 않는다', as
   await page.setViewportSize({ width: 375, height: 812 })
   await mockApi(page, {
     handlers: {
-      [ROOMS]: reply(longRoomsPage),
       [LIST]: reply(longHistoryPage),
       [COMPARE]: reply(longDetail),
     },
@@ -1063,11 +1052,10 @@ test('375px 폭에서 긴 내용이 있어도 가로로 넘치지 않는다', as
   })
 })
 
-test('키보드만으로 상담방 선택, 질문 입력, 실행, 이력 선택을 한다', async ({ page }) => {
+test('키보드만으로 질문 입력, 실행, 이력 선택을 한다', async ({ page }) => {
   const api = await mockApi(page)
   await open(page)
   await expect(historyButtons(page)).toHaveCount(2)
-  await expect(roomSelect(page).locator('option')).toHaveCount(3)
   const focusedOutline = () =>
     page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)
   async function tabTo(target: Locator) {
@@ -1079,9 +1067,6 @@ test('키보드만으로 상담방 선택, 질문 입력, 실행, 이력 선택�
     expect(await focusedOutline()).toBe('solid')
   }
 
-  await tabTo(roomSelect(page))
-  await page.keyboard.press('A')
-  await expect(roomSelect(page)).toHaveValue(String(room.roomId))
   await tabTo(questionBox(page))
   await page.keyboard.type(question)
   await tabTo(runButton(page))
@@ -1111,7 +1096,6 @@ test('비교를 실행하면 기다리는 동안은 폼 안내에, 끝나면 패
     },
   })
   await open(page)
-  await roomSelect(page).selectOption(String(room.roomId))
   await questionBox(page).fill(question)
 
   await runButton(page).press('Enter')
@@ -1135,7 +1119,6 @@ test('비교가 실패로 끝나면 초점을 실행 버튼으로 돌려준다',
     },
   })
   await open(page)
-  await roomSelect(page).selectOption(String(room.roomId))
   await questionBox(page).fill(question)
 
   await runButton(page).press('Enter')
@@ -1288,7 +1271,6 @@ test('개발 미리보기는 백엔드 호출 없이 시나리오 결과를 보�
   })
   await page.goto('/dev/admin/evaluations?scenario=partial')
   await expect(page.getByText('모의 데이터', { exact: true })).toBeVisible()
-  await roomSelect(page).selectOption({ index: 1 })
   await questionBox(page).fill(question)
   await runButton(page).click()
   await expect(value(card(page, OPTIMIZED), '오류 코드')).toBeVisible()
@@ -1307,7 +1289,6 @@ test('개발 미리보기는 비용 시나리오를 구분해 보여준다', asy
     ['unpriced', '비교 불가'],
   ] as const) {
     await page.goto(`/dev/admin/evaluations?scenario=${scenario}`)
-    await roomSelect(page).selectOption({ index: 1 })
     await questionBox(page).fill(question)
     await runButton(page).click()
     await expect(value(comparisonSummary(page), '비용')).toContainText(expected)

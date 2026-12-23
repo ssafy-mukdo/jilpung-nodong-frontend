@@ -10,12 +10,13 @@ export const room = {
   updatedAt: '2026-12-22T01:00:00Z',
 }
 
+// 화면은 가장 최근 상담방 하나만 받는다.
 export const roomsPage = {
-  content: [room, { ...room, roomId: 26, title: 'B01 훈련장려금 문의' }],
+  content: [room],
   page: 0,
-  size: 20,
+  size: 1,
   totalElements: 2,
-  totalPages: 1,
+  totalPages: 2,
 }
 
 const source = {
@@ -331,12 +332,6 @@ export const unpricedDetail = {
 }
 
 const longWord = `https://example.test/${'abcdefghij'.repeat(30)}`
-
-export const longRoomsPage = {
-  ...roomsPage,
-  content: [{ ...room, title: `A01 ${'긴상담방제목'.repeat(30)}` }],
-  totalElements: 1,
-}
 
 export const longDetail = {
   ...faqDetail,

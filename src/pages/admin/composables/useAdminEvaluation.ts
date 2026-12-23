@@ -9,25 +9,21 @@ import {
   type EvaluationSummary,
 } from '@/types/adminEvaluation'
 import type { ErrorResponse } from '@/types/api'
-import type { ChatRoom } from '@/types/chatRoom'
 
 const PAGE_SIZE = 20
+const START_FAILED = '비교를 시작하지 못했습니다. 다시 실행해 주세요.'
 
 export function useAdminEvaluation(
   options: { provider?: AdminEvaluationProvider; listRooms?: typeof listChatRooms } = {},
 ) {
   const provider = options.provider ?? adminEvaluationApi
   const listRooms = options.listRooms ?? listChatRooms
-  const rooms = ref<ChatRoom[]>([])
-  const roomsLoading = ref(false)
-  const roomsError = ref('')
-  const roomsMoreFailed = ref(false)
-  const roomsHasMore = ref(false)
-  const roomId = ref<number | null>(null)
   const content = ref('')
   const touched = ref(false)
   const comparing = ref(false)
   const compareError = ref('')
+  // 상담이 하나도 없으면 비교를 보낼 수 없다.
+  const needsRoom = ref(false)
   const fieldErrors = ref<Record<string, string>>({})
   const history = ref<EvaluationSummary[]>([])
   const historyLoading = ref(false)
@@ -53,25 +49,16 @@ export function useAdminEvaluation(
   })
   const canCompare = computed(() => {
     const { length } = content.value.trim()
-    return (
-      roomId.value !== null &&
-      length > 0 &&
-      length <= EVALUATION_CONTENT_MAX_LENGTH &&
-      !hasNul() &&
-      !comparing.value
-    )
+    return length > 0 && length <= EVALUATION_CONTENT_MAX_LENGTH && !hasNul() && !comparing.value
   })
   // 서버 DB가 저장하지 못하는 문자라 보내기 전에 막는다.
   function hasNul() {
     return content.value.includes('\u0000')
   }
-  let nextRoomsPage = 0
   let nextCursor: string | undefined
   let historyAppendFailed = false
-  let roomsVersion = 0
   let historyVersion = 0
   let detailVersion = 0
-  let roomsController = new AbortController()
   let historyController = new AbortController()
   let detailController = new AbortController()
   let compareController = new AbortController()
@@ -81,40 +68,6 @@ export function useAdminEvaluation(
   // 배포 전 404처럼 본문이 ErrorResponse가 아닐 수 있다.
   const errorCodeOf = (error: unknown) =>
     isAxiosError<ErrorResponse>(error) ? error.response?.data?.errorCode : undefined
-
-  async function fetchRooms(page: number) {
-    if (disposed) return
-    const version = ++roomsVersion
-    roomsController.abort()
-    roomsController = new AbortController()
-    roomsError.value = ''
-    roomsLoading.value = true
-    try {
-      const result = await listRooms(page, PAGE_SIZE, roomsController.signal)
-      if (version !== roomsVersion || disposed) return
-      const merged = new Map((page ? rooms.value : []).map((room) => [room.roomId, room]))
-      result.content.forEach((room) => merged.set(room.roomId, room))
-      rooms.value = [...merged.values()]
-      nextRoomsPage = page + 1
-      roomsHasMore.value = nextRoomsPage < result.totalPages
-      if (!page && roomId.value !== null && !merged.has(roomId.value)) roomId.value = null
-    } catch {
-      if (version === roomsVersion && !disposed) {
-        roomsMoreFailed.value = page > 0
-        roomsError.value = page
-          ? '추가 상담방을 불러오지 못했습니다. 더보기를 다시 눌러 주세요.'
-          : '상담방 목록을 불러오지 못했습니다. 다시 시도해 주세요.'
-      }
-    } finally {
-      if (version === roomsVersion && !disposed) roomsLoading.value = false
-    }
-  }
-  function loadRooms() {
-    return fetchRooms(0)
-  }
-  async function loadMoreRooms() {
-    if (!roomsLoading.value && roomsHasMore.value) await fetchRooms(nextRoomsPage)
-  }
 
   async function loadHistory(append = false) {
     if (
@@ -227,53 +180,56 @@ export function useAdminEvaluation(
       compareError.value =
         '서버에 연결하지 못했습니다. 비교가 저장됐는지 알 수 없으니 내 비교 이력을 새로고침해 확인해 주세요.'
     } else if (error.response.status === 400) {
-      const errors = error.response.data?.errors ?? {}
-      // roomId 문구는 검증기 기본 문구(영문일 수 있음)라 화면 문구로 바꾼다.
-      fieldErrors.value = errors.roomId
-        ? { ...errors, roomId: '상담방을 다시 선택해 주세요.' }
-        : errors
-      compareError.value = '입력값을 확인해 주세요. 질문 길이와 선택한 상담방을 확인해 주세요.'
+      fieldErrors.value = error.response.data?.errors ?? {}
+      compareError.value = '입력값을 확인해 주세요. 질문 길이를 확인해 주세요.'
     } else if (error.response.status === 401) {
       compareError.value = '로그인이 만료되었습니다. 다시 로그인해 주세요.'
     } else if (error.response.status === 403) {
       const code = errorCodeOf(error)
       if (code === 'FORBIDDEN') forbidden.value = true
-      else if (code === 'CHAT_ROOM_FORBIDDEN') {
-        releaseRoom('본인 상담방만 사용할 수 있습니다. 상담방 목록을 다시 불러옵니다.')
-      } else {
-        // 방 소유권 문제일 수 있어 화면 전체를 권한 없음으로 바꾸지 않는다.
-        compareError.value =
-          '비교를 실행할 권한이 없습니다. 관리자 권한과 본인 상담방인지 확인해 주세요.'
-      }
+      else if (code === 'CHAT_ROOM_FORBIDDEN') compareError.value = START_FAILED
+      // 방 소유권 문제일 수 있어 화면 전체를 권한 없음으로 바꾸지 않는다.
+      else compareError.value = '비교를 실행할 권한이 없습니다. 관리자 권한을 확인해 주세요.'
     } else if (error.response.status === 404) {
-      if (errorCodeOf(error) === 'CHAT_ROOM_NOT_FOUND') {
-        releaseRoom('상담방을 찾을 수 없습니다. 상담방 목록을 다시 불러옵니다.')
-      } else {
-        compareError.value = '답변 비교 API를 찾을 수 없습니다. 서버 배포 상태를 확인해 주세요.'
-      }
+      compareError.value =
+        errorCodeOf(error) === 'CHAT_ROOM_NOT_FOUND'
+          ? START_FAILED
+          : '답변 비교 API를 찾을 수 없습니다. 서버 배포 상태를 확인해 주세요.'
     } else {
       compareError.value = unknown
     }
   }
-  function releaseRoom(message: string) {
-    compareError.value = message
-    roomId.value = null
-    void loadRooms()
+
+  // 서버는 roomId를 소유권 확인에만 쓰지만 필수 값이라 가장 최근 상담방을 보낸다.
+  // 비교를 보내기 전에 막히면 여기서 안내하고 undefined를 돌려준다.
+  async function findRoomId(signal: AbortSignal) {
+    try {
+      const [room] = (await listRooms(0, 1, signal)).content
+      if (!room && !disposed) needsRoom.value = true
+      return room?.roomId
+    } catch (error) {
+      if (disposed) return
+      if (errorCodeOf(error) === 'FORBIDDEN') forbidden.value = true
+      else compareError.value = START_FAILED
+    }
   }
 
   async function compare() {
     if (disposed || !canCompare.value) return
-    const body = { roomId: roomId.value!, content: content.value.trim() }
+    const question = content.value.trim()
     comparing.value = true
     compareError.value = ''
+    needsRoom.value = false
     detailError.value = ''
     fieldErrors.value = {}
     // 늦게 도착한 이력 상세가 실행 결과를 덮지 않게 한다.
     closeDetail()
     compareController = new AbortController()
     try {
+      const roomId = await findRoomId(compareController.signal)
+      if (roomId === undefined || disposed) return
       // 서버에 저장됐을 수 있으므로 실패해도 다시 보내지 않는다.
-      const result = await provider.compare(body, compareController.signal)
+      const result = await provider.compare({ roomId, content: question }, compareController.signal)
       if (disposed) return
       detail.value = result
       resultOpen.value = true
@@ -307,38 +263,23 @@ export function useAdminEvaluation(
     },
     { flush: 'sync' },
   )
-  watch(
-    roomId,
-    () => {
-      delete fieldErrors.value.roomId
-    },
-    { flush: 'sync' },
-  )
   onScopeDispose(() => {
     disposed = true
-    roomsVersion++
     historyVersion++
     detailVersion++
-    roomsController.abort()
     historyController.abort()
     detailController.abort()
     compareController.abort()
   })
-  void loadRooms()
   void refreshHistory()
   return {
-    rooms,
-    roomsLoading,
-    roomsError,
-    roomsMoreFailed,
-    roomsHasMore,
-    roomId,
     content,
     contentLength,
     contentError,
     canCompare,
     comparing,
     compareError,
+    needsRoom,
     fieldErrors,
     history,
     historyLoading,
@@ -353,8 +294,6 @@ export function useAdminEvaluation(
     detailError,
     detailRetryable,
     forbidden,
-    loadRooms,
-    loadMoreRooms,
     compare,
     refreshHistory,
     loadMoreHistory,
