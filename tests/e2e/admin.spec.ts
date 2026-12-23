@@ -107,6 +107,21 @@ test('제목 줄과 조회 기간 패널 사이에 여백을 둔다', async ({ p
   expect(period.y - (header.y + header.height)).toBeGreaterThanOrEqual(20)
 })
 
+test('선택 상자는 화살표를 직접 그리고 글자와 겹치지 않게 자리를 둔다', async ({ page }) => {
+  await mockSession(page)
+  const expectArrow = async (selector: string) => {
+    const select = page.locator(selector)
+    await expect(select).toHaveCSS('appearance', 'none')
+    await expect(select).toHaveCSS('padding-right', '40px')
+    await expect(select).not.toHaveCSS('background-image', 'none')
+  }
+  await page.goto('/admin')
+  await expectArrow('#admin-status')
+  await expectArrow('#admin-type')
+  await page.goto('/dev/admin/evaluations')
+  await expectArrow('#eval-room')
+})
+
 test('더보기 뒤 상태와 응답 유형을 바꾸면 목록과 커서를 초기화한다', async ({ page }) => {
   const requests = await mockSession(page)
   await page.goto('/admin')

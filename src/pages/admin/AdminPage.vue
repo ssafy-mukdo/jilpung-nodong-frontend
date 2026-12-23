@@ -642,10 +642,15 @@ select {
   max-inline-size: 100%;
   border: 1px solid var(--outline);
   border-radius: var(--radius-control);
-  padding: 8px 12px;
-  background: var(--surface);
+  // 축약형은 전역 select의 화살표와 오른쪽 자리를 덮어쓴다.
+  padding-block: 8px;
+  padding-inline-start: 12px;
+  background-color: var(--surface);
   color: var(--text-primary);
   font-size: var(--type-label);
+}
+input {
+  padding-inline-end: 12px;
 }
 .admin-period__separator {
   align-self: end;

@@ -805,20 +805,23 @@ textarea {
   min-block-size: 44px;
   border: 1px solid var(--outline);
   border-radius: var(--radius-control);
-  padding: 8px 12px;
-  background: var(--surface);
+  // 축약형은 전역 select의 화살표와 오른쪽 자리를 덮어쓴다.
+  padding-block: 8px;
+  padding-inline-start: 12px;
+  background-color: var(--surface);
   color: var(--text-primary);
   font-size: var(--type-label);
   &[aria-invalid='true'] {
     border-color: var(--danger);
   }
   &:disabled {
-    background: var(--background);
+    background-color: var(--background);
     color: var(--text-muted);
     cursor: not-allowed;
   }
 }
 textarea {
+  padding-inline-end: 12px;
   resize: vertical;
 }
 .eval-hint {
