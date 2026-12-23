@@ -157,10 +157,7 @@ function retry(title: globalThis.HTMLElement | null) {
 
     <main id="admin-main" class="admin-main">
       <header class="admin-header">
-        <div>
-          <h1 ref="heading" tabindex="-1">관리자 통계</h1>
-          <p>상담 요청의 처리 결과와 AI 사용량을 확인합니다.</p>
-        </div>
+        <h1 ref="heading" tabindex="-1">관리자 통계</h1>
         <BaseButton
           variant="secondary"
           :loading="loadingSummary || loadingRequests"
@@ -570,16 +567,12 @@ function retry(title: globalThis.HTMLElement | null) {
   align-items: center;
   justify-content: space-between;
   gap: 20px;
+  margin-block-end: 24px;
   h1 {
     margin: 0;
     color: var(--brand-navy);
     font-size: 2rem;
     letter-spacing: -0.025em;
-  }
-  p {
-    margin: 8px 0 0;
-    color: var(--text-secondary);
-    font-size: var(--type-label);
   }
   .base-button {
     --control-height: 44px;

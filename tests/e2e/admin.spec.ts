@@ -99,6 +99,14 @@ test('관리자가 메뉴로 진입하고 요청 상세를 키보드로 펼친�
   expect(requests).toEqual([])
 })
 
+test('제목 줄과 조회 기간 패널 사이에 여백을 둔다', async ({ page }) => {
+  await mockSession(page)
+  await page.goto('/admin')
+  const header = (await page.locator('.admin-header').boundingBox())!
+  const period = (await page.locator('.admin-period').boundingBox())!
+  expect(period.y - (header.y + header.height)).toBeGreaterThanOrEqual(20)
+})
+
 test('더보기 뒤 상태와 응답 유형을 바꾸면 목록과 커서를 초기화한다', async ({ page }) => {
   const requests = await mockSession(page)
   await page.goto('/admin')
