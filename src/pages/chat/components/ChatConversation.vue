@@ -68,6 +68,15 @@ watch(
 )
 watch(draft, (value) => writeDraft(props.roomId ?? 0, value))
 const following = ref(true)
+// 입력창이 커지면 대화 영역이 줄어드므로 맨 아래를 보던 중이면 마지막 메시지를 계속 보여준다.
+watch(
+  draft,
+  () => {
+    const element = viewport.value
+    if (element && following.value) element.scrollTop = element.scrollHeight
+  },
+  { flush: 'post' },
+)
 const composing = ref(false)
 let initiallyPositioned = false
 const canSend = computed(
@@ -276,34 +285,6 @@ function toggleSources(id: number) {
     </section>
     <p role="status" class="conversation__sr">{{ announcement }}</p>
     <div class="conversation__composer">
-      <div class="conversation__input">
-        <label :for="fieldId" class="conversation__sr">상담할 내용</label>
-        <textarea
-          :id="fieldId"
-          ref="composer"
-          v-model="draft"
-          maxlength="2000"
-          :readonly="sending || needsRecovery"
-          @keydown="onKeydown"
-          @compositionstart="composing = true"
-          @compositionend="composing = false"
-          rows="2"
-          placeholder="상담할 내용을 입력하세요"
-          :aria-describedby="`${fieldId}-count ${fieldId}-notice`"
-        />
-        <div class="conversation__input-footer">
-          <span :id="`${fieldId}-count`">{{ draft.length.toLocaleString('ko-KR') }} / 2,000</span
-          ><button
-            type="button"
-            :disabled="!canSend"
-            @click="pressComposerButton($event, send)"
-            aria-label="질문 전송"
-            :aria-describedby="`${fieldId}-notice`"
-          >
-            <ArrowUp :size="22" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
       <div v-if="notice || guidance.length || preservedQuestion" class="conversation__recovery">
         <div v-if="guidance.length" role="alert">
           <p v-if="notice">{{ notice }}</p>
@@ -324,6 +305,37 @@ function toggleSources(id: number) {
           >이전 질문 복원</BaseButton
         >
       </div>
+      <div class="conversation__input">
+        <label :for="fieldId" class="conversation__sr">상담할 내용</label>
+        <textarea
+          :id="fieldId"
+          ref="composer"
+          v-model="draft"
+          maxlength="2000"
+          :readonly="sending || needsRecovery"
+          @keydown="onKeydown"
+          @compositionstart="composing = true"
+          @compositionend="composing = false"
+          rows="1"
+          placeholder="상담할 내용을 입력하세요"
+          :aria-describedby="`${fieldId}-count ${fieldId}-notice`"
+        />
+        <span
+          :id="`${fieldId}-count`"
+          class="conversation__count"
+          :class="{ 'conversation__count--near': draft.length >= 1800 }"
+          >{{ draft.length.toLocaleString('ko-KR') }} / 2,000</span
+        >
+        <button
+          type="button"
+          :disabled="!canSend"
+          @click="pressComposerButton($event, send)"
+          aria-label="질문 전송"
+          :aria-describedby="`${fieldId}-notice`"
+        >
+          <ArrowUp :size="18" aria-hidden="true" />
+        </button>
+      </div>
       <p :id="`${fieldId}-notice`" class="conversation__notice">
         {{
           sending
@@ -337,6 +349,13 @@ function toggleSources(id: number) {
 
 <style scoped lang="scss">
 .conversation {
+  // 말풍선과 입력창이 함께 쓰는 좌우 여백. 좁을 때는 사이드바 계정 영역과 같은 26px이다.
+  --conversation-gutter: 26px;
+  --conversation-inset: max(
+    var(--conversation-gutter),
+    calc((100% - var(--conversation-width)) / 2)
+  );
+
   display: flex;
   flex-direction: column;
   min-block-size: 0;
@@ -348,7 +367,7 @@ function toggleSources(id: number) {
   min-block-size: 0;
   overflow-y: auto;
   overflow-anchor: none;
-  padding: 28px max(20px, calc((100% - var(--conversation-width)) / 2)) 32px;
+  padding: 28px var(--conversation-inset) 32px;
 }
 .conversation__date {
   display: flex;
@@ -460,66 +479,84 @@ function toggleSources(id: number) {
 }
 .conversation__composer {
   flex: none;
-  inline-size: min(100%, calc(var(--conversation-width) + 40px));
-  margin-inline: auto;
-  padding: 4px 20px 20px;
+  padding: 8px var(--conversation-inset) 0;
 }
 .conversation__input {
-  padding: 12px 20px;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding-inline-start: 16px;
   background: var(--surface);
   border: 1px solid var(--outline);
   border-radius: var(--radius-panel);
-}
-.conversation__input:focus-within {
-  outline: 2px solid var(--brand-blue);
-  outline-offset: 2px;
+  transition: border-color var(--motion-fast) var(--motion-ease);
+  // 상담 검색 바와 같은 포커스 표시다. 투명 외곽선은 고대비 모드에서만 보인다.
+  &:has(textarea:focus-visible) {
+    border-color: var(--text-secondary);
+    outline: 2px solid transparent;
+  }
 }
 .conversation textarea {
-  display: block;
-  inline-size: 100%;
-  min-block-size: 48px;
+  flex: 1;
+  field-sizing: content;
+  min-inline-size: 0;
+  min-block-size: 44px;
   max-block-size: 160px;
-  resize: vertical;
-  padding: 0;
+  resize: none;
+  padding: 10px 0;
   border: 0;
   outline: none;
+  // 스크롤된 글이 위아래 테두리에 걸려 잘려 보이지 않도록 안쪽 여백에서 흐려지게 한다.
+  mask-image: linear-gradient(transparent, #000 10px calc(100% - 10px), transparent);
+  scroll-padding-block: 10px;
   color: var(--text-primary);
   background: transparent;
+  line-height: 1.5;
   overflow-wrap: anywhere;
+}
+// 자동으로 늘어나지 않는 브라우저에서는 두 줄을 보여주고 직접 늘리게 한다.
+@supports not (field-sizing: content) {
+  .conversation textarea {
+    min-block-size: 68px;
+    resize: vertical;
+  }
 }
 .conversation textarea::placeholder {
   color: var(--text-muted);
 }
-.conversation__input-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+.conversation__count {
+  flex: none;
   color: var(--text-muted);
   font-size: var(--type-caption);
   font-variant-numeric: tabular-nums;
+  line-height: 44px;
 }
-.conversation__input-footer button {
+// 누르는 영역은 44px, 보이는 원은 계정 영역 아이콘과 같은 32px이다.
+.conversation__input button {
   display: grid;
+  flex: none;
   place-items: center;
-  inline-size: 40px;
-  block-size: 40px;
+  inline-size: 44px;
+  block-size: 44px;
   padding: 0;
-  border: 0;
+  border: 6px solid transparent;
   border-radius: 50%;
   color: var(--text-muted);
-  background: var(--sidebar);
+  background: var(--sidebar) padding-box;
   cursor: pointer;
   &:not(:disabled) {
     color: var(--on-brand);
-    background: var(--brand-blue);
+    background-color: var(--brand-blue);
   }
   &:disabled {
     cursor: not-allowed;
   }
+  &:focus-visible {
+    outline-offset: -4px;
+  }
 }
 .conversation__recovery {
-  margin-block-start: 12px;
+  margin-block-end: 8px;
   color: var(--text-secondary);
   font-size: var(--type-caption);
 }
@@ -534,8 +571,13 @@ function toggleSources(id: number) {
     transition: none;
   }
 }
+// 사이드바 계정 영역과 같은 높이라 두 글줄이 나란하고, 입력창은 그만큼 바닥에서 떠 있다.
 .conversation__notice {
-  margin: 8px 0 0;
+  display: grid;
+  align-items: center;
+  min-block-size: 45px;
+  margin: 0;
+  padding-block: 8px;
   text-align: center;
   color: var(--text-muted);
   font-size: 0.75rem;
@@ -582,8 +624,11 @@ function toggleSources(id: number) {
   white-space: nowrap;
 }
 @media (max-width: 720px) {
+  .conversation {
+    --conversation-gutter: 16px;
+  }
   .conversation__history {
-    padding: 20px 16px;
+    padding-block: 20px;
   }
   .message__row {
     gap: 6px;
@@ -603,8 +648,24 @@ function toggleSources(id: number) {
   .message__bubble {
     padding: 12px 16px;
   }
-  .conversation__composer {
-    padding: 4px 16px 12px;
+  // 입력 폭을 넓게 쓰도록 글자 수는 한도에 가까울 때만 보이고, 화면 낭독기에는 늘 알린다.
+  .conversation__count:not(.conversation__count--near) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  // 글자 수가 보일 때는 버튼과 함께 아래 줄로 내려 입력 폭을 줄이지 않는다.
+  .conversation__input:has(.conversation__count--near) {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    row-gap: 0;
+    textarea {
+      flex-basis: calc(100% - 16px);
+      margin-inline-end: 16px;
+    }
   }
 }
 </style>

@@ -114,6 +114,87 @@ test('계정 영역은 닉네임, 메뉴, 로그아웃을 낮은 한 줄에 담�
   expect((await account.boundingBox())!.height).toBeLessThanOrEqual(45)
 })
 
+test('입력창은 바닥에서 떠 있고 안내 문구가 그 아래 계정 영역과 같은 높이에 온다', async ({
+  page,
+}) => {
+  await mockSession(page)
+  await page.goto('/chat')
+  const account = page.locator('.chat-sidebar__account')
+  const bar = page.locator('.conversation__input')
+  const notice = page.locator('.conversation__notice')
+  const input = page.getByRole('textbox', { name: '상담할 내용' })
+  const send = page.getByRole('button', { name: '질문 전송' })
+  const box = async (item: typeof bar) => (await item.boundingBox())!
+
+  await expect(input).toBeVisible()
+  expect(await box(account)).toMatchObject({ y: 815, height: 45 })
+  expect(await box(notice)).toMatchObject({ y: 815, height: 45 })
+  // 대화 내용과 같은 폭으로, 안내 문구 바로 위에 놓인다.
+  expect(await box(bar)).toEqual({ x: 336 + 90, y: 769, width: 844, height: 46 })
+
+  // 창이 좁으면 계정 영역과 같은 26px 여백을 둔다.
+  await page.setViewportSize({ width: 1125, height: 860 })
+  expect((await box(account.locator('.chat-sidebar__avatar'))).x).toBe(26)
+  expect(await box(bar)).toMatchObject({ x: 336 + 26, width: 789 - 26 * 2 })
+
+  // 늘어날 때는 위로 자라고 아래 여백과 전송 버튼은 그대로다.
+  const bottom = async (item: typeof bar) => (await box(item)).y + (await box(item)).height
+  await input.fill('첫 줄\n둘째 줄\n셋째 줄')
+  await expect.poll(async () => (await box(bar)).height).toBe(46 + 24 * 2)
+  await input.fill('줄\n'.repeat(30))
+  await expect.poll(async () => (await box(bar)).height).toBe(162)
+  expect(await bottom(bar)).toBe(815)
+  expect(await bottom(send)).toBe(814)
+  // 이어 쓰면 아래 여백까지 스크롤되어 커서가 있는 마지막 줄이 흐려지지 않는다.
+  await input.press('ControlOrMeta+End')
+  await input.press('End')
+  await page.keyboard.type('끝')
+  expect(
+    await input.evaluate((item) => item.scrollHeight - item.scrollTop - item.clientHeight),
+  ).toBe(0)
+  await input.fill('')
+  await expect.poll(async () => (await box(bar)).height).toBe(46)
+})
+
+test('휴대폰 폭에서도 입력창은 한 줄이고 한도에 가까울 때만 글자 수를 보여준다', async ({
+  page,
+}) => {
+  await mockSession(page)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto('/chat')
+  const bar = page.locator('.conversation__input')
+  const input = page.getByRole('textbox', { name: '상담할 내용' })
+  const count = page.getByText('/ 2,000')
+  const width = async () => (await count.boundingBox())!.width
+
+  await expect(input).toBeVisible()
+  await expect(input).toHaveAccessibleDescription(/0 \/ 2,000/)
+  expect(await bar.boundingBox()).toMatchObject({ x: 16, width: 288, height: 46 })
+  // 문구가 두 줄이 되어도 입력창과 화면 바닥 사이에 여백을 두고 들어간다.
+  const text = await page.locator('.conversation__notice').evaluate((element) => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    const { top, bottom } = range.getBoundingClientRect()
+    return { top, bottom }
+  })
+  const barBottom = (await bar.boundingBox())!.y + 46
+  expect(text.top - barBottom).toBeGreaterThanOrEqual(8)
+  expect(640 - text.bottom).toBeGreaterThanOrEqual(8)
+  expect(await width()).toBeLessThanOrEqual(1)
+  expect((await input.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  const send = (await page.getByRole('button', { name: '질문 전송' }).boundingBox())!
+  expect([send.width, send.height]).toEqual([44, 44])
+
+  await input.fill('가'.repeat(1800))
+  await expect.poll(width).toBeGreaterThan(40)
+  // 글자 수는 입력 글 아래 줄로 내려가 입력 폭을 줄이지 않는다.
+  expect((await input.boundingBox())!.width).toBeGreaterThanOrEqual(250)
+  expect((await count.boundingBox())!.y).toBeGreaterThan(
+    (await input.boundingBox())!.y + (await input.boundingBox())!.height - 1,
+  )
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+})
+
 test('사이드바 상단은 로고를 대화 제목과 같은 높이에 두고 새 상담 버튼을 가볍게 보여준다', async ({
   page,
 }) => {
