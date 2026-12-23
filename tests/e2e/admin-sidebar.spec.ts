@@ -74,3 +74,21 @@ test('760px 이하에서는 저장한 폭이 있어도 핸들이 없고 사이�
   await expect(page.locator('.admin-sidebar__resizer')).toBeHidden()
   await expect.poll(async () => (await sidebar(page).boundingBox())?.width).toBe(760)
 })
+
+test('상담으로 돌아가기는 36px 한 줄이고 좁은 화면에서는 44px 이상이다', async ({ page }) => {
+  await mockSession(page)
+  await page.goto('/admin')
+  const back = sidebar(page).getByRole('link', { name: '상담으로 돌아가기' })
+  const height = async () => (await back.boundingBox())?.height
+  await expect.poll(height).toBe(36)
+
+  await handle(page).focus()
+  for (let step = 0; step < 3; step++) await page.keyboard.press('ArrowLeft')
+  await expectSidebarWidth(page, 200)
+  await expect.poll(height).toBe(36)
+  await expect(back).toHaveCSS('white-space', 'nowrap')
+  expect(await back.evaluate((link) => link.scrollWidth - link.clientWidth)).toBeLessThanOrEqual(0)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(height).toBeGreaterThanOrEqual(44)
+})

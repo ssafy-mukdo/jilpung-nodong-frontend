@@ -37,12 +37,14 @@ const { width, minWidth, maxWidth, startDrag, moveDrag, endDrag, resizeByKey } =
         >답변 비교</RouterLink
       >
     </nav>
-    <RouterLink class="admin-sidebar__back" :to="{ name: preview ? 'ui-preview' : 'chat' }"
-      ><ArrowLeft :size="18" aria-hidden="true" />{{
-        preview ? 'UI 미리보기' : '상담으로 돌아가기'
-      }}</RouterLink
-    >
-    <p>질풍노동 운영 관리</p>
+    <div class="admin-sidebar__foot">
+      <RouterLink class="admin-sidebar__back" :to="{ name: preview ? 'ui-preview' : 'chat' }"
+        ><ArrowLeft :size="16" aria-hidden="true" />{{
+          preview ? 'UI 미리보기' : '상담으로 돌아가기'
+        }}</RouterLink
+      >
+      <p>질풍노동 운영 관리</p>
+    </div>
     <ResizeHandle
       class="admin-sidebar__resizer"
       label="관리자 메뉴 너비 조절"
@@ -93,12 +95,27 @@ const { width, minWidth, maxWidth, startDrag, moveDrag, endDrag, resizeByKey } =
     color: var(--selected-text);
     font-weight: 700;
   }
-  .admin-sidebar__back {
+  .admin-sidebar__foot {
     margin-block-start: auto;
+    padding-block-start: 12px;
+    border-block-start: 1px solid var(--border);
+  }
+  .admin-sidebar__back {
+    gap: 8px;
+    block-size: 36px;
+    min-block-size: 0;
+    padding: 8px 12px;
+    color: var(--text-secondary);
+    font-size: var(--type-caption);
+    line-height: 1.5;
+    white-space: nowrap;
+    &:hover {
+      color: var(--brand-navy);
+    }
   }
   p {
-    margin: 0 12px;
-    color: var(--text-secondary);
+    margin: 4px 12px 0;
+    color: var(--text-muted);
     font-size: var(--type-caption);
   }
 }
@@ -123,12 +140,27 @@ const { width, minWidth, maxWidth, startDrag, moveDrag, endDrag, resizeByKey } =
     nav {
       margin: 0 0 0 auto;
     }
-    .admin-sidebar__back {
+    .admin-sidebar__foot {
       margin: 0;
-      padding: 4px 0;
+      padding: 0;
+      border: 0;
+      p {
+        display: none;
+      }
     }
-    > p {
-      display: none;
+    // 좁은 화면에서는 손가락으로 누르기 쉽게 다른 메뉴와 같은 크기를 유지한다.
+    .admin-sidebar__back {
+      gap: 12px;
+      block-size: auto;
+      min-block-size: 48px;
+      padding: 4px 0;
+      color: var(--brand-navy);
+      font-size: var(--type-label);
+      line-height: inherit;
+      svg {
+        inline-size: 18px;
+        block-size: 18px;
+      }
     }
   }
   .admin-sidebar__resizer {
