@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { ArrowLeft, BarChart3, ChevronDown, ChevronUp, Info, RefreshCw } from '@lucide/vue'
+import { ChevronDown, ChevronUp, Info, RefreshCw } from '@lucide/vue'
 import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
-import BrandSignature from '@/components/common/BrandSignature.vue'
+import { useRoute, useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseSkeleton from '@/components/ui/BaseSkeleton.vue'
 import { useKeepFocus } from '@/composables/useKeepFocus'
 import type { AdminMetricsProvider, MetricsRequest } from '@/types/adminMetrics'
+import AdminSidebar from './components/AdminSidebar.vue'
 import { useAdminMetrics } from './composables/useAdminMetrics'
 
 // 값을 주지 않으면 실제 API를 조회한다. 개발용 미리보기만 mock을 넘긴다.
@@ -134,26 +134,7 @@ function retry(title: globalThis.HTMLElement | null) {
 <template>
   <div class="admin-page">
     <a class="admin-page__skip" href="#admin-main">통계 본문으로 이동</a>
-    <aside class="admin-sidebar" aria-label="관리자 메뉴">
-      <BrandSignature compact />
-      <nav aria-label="관리자 화면">
-        <RouterLink
-          :to="{ name: preview ? 'admin-preview' : 'admin' }"
-          aria-current="page"
-          class="admin-sidebar__selected"
-          ><BarChart3 :size="20" aria-hidden="true" />관리자 통계</RouterLink
-        >
-        <RouterLink :to="{ name: preview ? 'admin-evaluation-preview' : 'admin-evaluations' }"
-          >답변 비교</RouterLink
-        >
-      </nav>
-      <RouterLink class="admin-sidebar__back" :to="{ name: preview ? 'ui-preview' : 'chat' }"
-        ><ArrowLeft :size="18" aria-hidden="true" />{{
-          preview ? 'UI 미리보기' : '상담으로 돌아가기'
-        }}</RouterLink
-      >
-      <p>질풍노동 운영 관리</p>
-    </aside>
+    <AdminSidebar current="metrics" :preview="preview" />
 
     <main id="admin-main" class="admin-main">
       <header class="admin-header">
@@ -510,52 +491,9 @@ function retry(title: globalThis.HTMLElement | null) {
 <style scoped lang="scss">
 .admin-page {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   min-block-size: 100dvh;
   font-variant-numeric: tabular-nums;
-}
-.admin-sidebar {
-  position: sticky;
-  inset-block-start: 0;
-  block-size: 100dvh;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-8);
-  padding: 32px 24px;
-  background: var(--sidebar);
-  .brand-signature {
-    align-self: start;
-  }
-  nav {
-    margin-block-start: 24px;
-  }
-  a {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    min-block-size: 48px;
-    padding: 12px;
-    border-radius: var(--radius-control);
-    color: var(--brand-navy);
-    text-decoration: none;
-    font-size: var(--type-label);
-    &:hover {
-      background: var(--surface);
-    }
-  }
-  .admin-sidebar__selected {
-    background: var(--selected);
-    color: var(--selected-text);
-    font-weight: 700;
-  }
-  .admin-sidebar__back {
-    margin-block-start: auto;
-  }
-  p {
-    margin: 0 12px;
-    color: var(--text-secondary);
-    font-size: var(--type-caption);
-  }
 }
 .admin-main {
   min-inline-size: 0;
@@ -1078,12 +1016,6 @@ input {
   }
 }
 @media (max-width: 1100px) {
-  .admin-page {
-    grid-template-columns: 200px minmax(0, 1fr);
-  }
-  .admin-sidebar {
-    padding-inline: 16px;
-  }
   .admin-main {
     padding-inline: 24px;
   }
@@ -1094,25 +1026,6 @@ input {
 @media (max-width: 760px) {
   .admin-page {
     display: block;
-  }
-  .admin-sidebar {
-    position: static;
-    flex-direction: row;
-    align-items: center;
-    gap: 12px;
-    block-size: auto;
-    padding: 16px 20px;
-    flex-wrap: wrap;
-    nav {
-      margin: 0 0 0 auto;
-    }
-    .admin-sidebar__back {
-      margin: 0;
-      padding: 4px 0;
-    }
-    > p {
-      display: none;
-    }
   }
   .admin-main {
     padding: 28px 20px 36px;
@@ -1208,9 +1121,5 @@ input {
   .admin-detail {
     animation: none;
   }
-}
-// 아이콘이 없는 링크의 글자를 위 링크의 글자 시작선에 맞춘다.
-.admin-sidebar nav a + a {
-  padding-inline-start: 44px;
 }
 </style>

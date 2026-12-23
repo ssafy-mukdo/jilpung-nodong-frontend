@@ -1,30 +1,41 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
-const STORAGE_KEY = 'chat-sidebar-width'
-const DEFAULT_WIDTH = 336
-const MIN_WIDTH = 280
-const MAX_WIDTH = 480
 const KEY_STEP = 16
 
-function readWidth() {
+interface SidebarWidthOptions {
+  storageKey: string
+  defaultWidth: number
+  minWidth: number
+  maxWidth: number
+  // 창 너비 가운데 사이드바가 차지할 수 있는 가장 큰 비율
+  maxRatio: number
+}
+
+function readWidth(storageKey: string, defaultWidth: number) {
   try {
     // Number(null)과 Number('')는 0이라서 값이 없는 경우를 먼저 거른다.
-    const stored = globalThis.localStorage.getItem(STORAGE_KEY)?.trim()
-    const width = stored ? Number(stored) : DEFAULT_WIDTH
-    return Number.isFinite(width) ? width : DEFAULT_WIDTH
+    const stored = globalThis.localStorage.getItem(storageKey)?.trim()
+    const width = stored ? Number(stored) : defaultWidth
+    return Number.isFinite(width) ? width : defaultWidth
   } catch {
-    return DEFAULT_WIDTH
+    return defaultWidth
   }
 }
 
-export function useSidebarWidth() {
+export function useSidebarWidth({
+  storageKey,
+  defaultWidth,
+  minWidth,
+  maxWidth: widthLimit,
+  maxRatio,
+}: SidebarWidthOptions) {
   // 사용자가 고른 폭은 따로 두어 창이 좁아졌다 넓어지면 그 폭으로 돌아온다.
-  const preferred = ref(readWidth())
+  const preferred = ref(readWidth(storageKey, defaultWidth))
   const viewportWidth = ref(globalThis.innerWidth)
   const maxWidth = computed(() =>
-    Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.floor(viewportWidth.value / 2))),
+    Math.max(minWidth, Math.min(widthLimit, Math.floor(viewportWidth.value * maxRatio))),
   )
-  const clamp = (value: number) => Math.min(Math.max(value, MIN_WIDTH), maxWidth.value)
+  const clamp = (value: number) => Math.min(Math.max(value, minWidth), maxWidth.value)
   const width = computed(() => clamp(preferred.value))
   let drag: { pointerId: number; startX: number; startWidth: number } | null = null
 
@@ -42,7 +53,7 @@ export function useSidebarWidth() {
 
   function save() {
     try {
-      globalThis.localStorage.setItem(STORAGE_KEY, String(preferred.value))
+      globalThis.localStorage.setItem(storageKey, String(preferred.value))
     } catch {
       // 저장하지 못해도 이번 화면에서는 고른 폭을 그대로 쓴다.
     }
@@ -75,5 +86,5 @@ export function useSidebarWidth() {
     save()
   }
 
-  return { width, minWidth: MIN_WIDTH, maxWidth, startDrag, moveDrag, endDrag, resizeByKey }
+  return { width, minWidth, maxWidth, startDrag, moveDrag, endDrag, resizeByKey }
 }

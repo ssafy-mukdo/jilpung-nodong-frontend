@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { ArrowLeft, BarChart3, Info } from '@lucide/vue'
+import { Info } from '@lucide/vue'
 import { computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import type { listChatRooms } from '@/api/chatRoomApi'
-import BrandSignature from '@/components/common/BrandSignature.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { useKeepFocus } from '@/composables/useKeepFocus'
 import {
@@ -14,6 +13,7 @@ import {
   type EvaluationSource,
   type EvaluationStatus,
 } from '@/types/adminEvaluation'
+import AdminSidebar from './components/AdminSidebar.vue'
 import { useAdminEvaluation } from './composables/useAdminEvaluation'
 import {
   costRoleLabel,
@@ -246,26 +246,7 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
 <template>
   <div class="admin-page">
     <a class="admin-page__skip" href="#admin-main">답변 비교 본문으로 이동</a>
-    <aside class="admin-sidebar" aria-label="관리자 메뉴">
-      <BrandSignature compact />
-      <nav aria-label="관리자 화면">
-        <RouterLink :to="{ name: preview ? 'admin-preview' : 'admin' }"
-          ><BarChart3 :size="20" aria-hidden="true" />관리자 통계</RouterLink
-        >
-        <RouterLink
-          :to="{ name: preview ? 'admin-evaluation-preview' : 'admin-evaluations' }"
-          aria-current="page"
-          class="admin-sidebar__selected"
-          >답변 비교</RouterLink
-        >
-      </nav>
-      <RouterLink class="admin-sidebar__back" :to="{ name: preview ? 'ui-preview' : 'chat' }"
-        ><ArrowLeft :size="18" aria-hidden="true" />{{
-          preview ? 'UI 미리보기' : '상담으로 돌아가기'
-        }}</RouterLink
-      >
-      <p>질풍노동 운영 관리</p>
-    </aside>
+    <AdminSidebar current="evaluations" :preview="preview" />
     <main id="admin-main" class="admin-main">
       <header class="admin-header">
         <div>
@@ -640,52 +621,9 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
 <style scoped lang="scss">
 .admin-page {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   min-block-size: 100dvh;
   font-variant-numeric: tabular-nums;
-}
-.admin-sidebar {
-  position: sticky;
-  inset-block-start: 0;
-  block-size: 100dvh;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-8);
-  padding: 32px 24px;
-  background: var(--sidebar);
-  .brand-signature {
-    align-self: start;
-  }
-  nav {
-    margin-block-start: 24px;
-  }
-  a {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    min-block-size: 48px;
-    padding: 12px;
-    border-radius: var(--radius-control);
-    color: var(--brand-navy);
-    text-decoration: none;
-    font-size: var(--type-label);
-    &:hover {
-      background: var(--surface);
-    }
-  }
-  .admin-sidebar__selected {
-    background: var(--selected);
-    color: var(--selected-text);
-    font-weight: 700;
-  }
-  .admin-sidebar__back {
-    margin-block-start: auto;
-  }
-  p {
-    margin: 0 12px;
-    color: var(--text-secondary);
-    font-size: var(--type-caption);
-  }
 }
 .admin-main {
   min-inline-size: 0;
@@ -1076,12 +1014,6 @@ textarea {
   }
 }
 @media (max-width: 1100px) {
-  .admin-page {
-    grid-template-columns: 200px minmax(0, 1fr);
-  }
-  .admin-sidebar {
-    padding-inline: 16px;
-  }
   .admin-main {
     padding-inline: 24px;
   }
@@ -1095,25 +1027,6 @@ textarea {
   .admin-page {
     display: block;
   }
-  .admin-sidebar {
-    position: static;
-    flex-direction: row;
-    align-items: center;
-    gap: 12px;
-    block-size: auto;
-    padding: 16px 20px;
-    flex-wrap: wrap;
-    nav {
-      margin: 0 0 0 auto;
-    }
-    .admin-sidebar__back {
-      margin: 0;
-      padding: 4px 0;
-    }
-    > p {
-      display: none;
-    }
-  }
   .admin-main {
     padding: 28px 20px 36px;
   }
@@ -1122,9 +1035,5 @@ textarea {
       font-size: 1.65rem;
     }
   }
-}
-// 아이콘이 없는 링크의 글자를 위 링크의 글자 시작선에 맞춘다.
-.admin-sidebar nav a + a {
-  padding-inline-start: 44px;
 }
 </style>

@@ -4,6 +4,21 @@ import { defineComponent } from 'vue'
 import { useSidebarWidth } from './useSidebarWidth'
 
 const key = 'chat-sidebar-width'
+const chatOptions = {
+  storageKey: key,
+  defaultWidth: 336,
+  minWidth: 280,
+  maxWidth: 480,
+  maxRatio: 0.5,
+}
+const adminKey = 'admin-sidebar-width'
+const adminOptions = {
+  storageKey: adminKey,
+  defaultWidth: 240,
+  minWidth: 200,
+  maxWidth: 360,
+  maxRatio: 0.3,
+}
 
 enableAutoUnmount(afterEach)
 afterEach(() => {
@@ -12,12 +27,12 @@ afterEach(() => {
   globalThis.localStorage.clear()
 })
 
-function setup() {
+function setup(options = chatOptions) {
   let sidebar!: ReturnType<typeof useSidebarWidth>
   const wrapper = mount(
     defineComponent({
       setup() {
-        sidebar = useSidebarWidth()
+        sidebar = useSidebarWidth(options)
         return () => null
       },
     }),
@@ -177,4 +192,27 @@ test.each([
   expect(press(sidebar, pressed, modifiers).defaultPrevented).toBe(false)
   expect(sidebar.width.value).toBe(336)
   expect(globalThis.localStorage.getItem(key)).toBeNull()
+})
+
+test('옵션의 저장 키마다 폭을 따로 읽고 저장한다', () => {
+  globalThis.localStorage.setItem(key, '400')
+  const { sidebar } = setup(adminOptions)
+
+  expect(sidebar.width.value).toBe(240)
+  press(sidebar, 'ArrowRight')
+  expect(globalThis.localStorage.getItem(adminKey)).toBe('256')
+  expect(globalThis.localStorage.getItem(key)).toBe('400')
+})
+
+test.each([
+  [1360, 360],
+  [1000, 300],
+  [500, 200],
+])('창 너비 %i에서 maxRatio 0.3을 적용한 최대 폭은 %i이다', (viewport, expected) => {
+  vi.stubGlobal('innerWidth', viewport)
+  globalThis.localStorage.setItem(adminKey, '360')
+  const { sidebar } = setup(adminOptions)
+
+  expect(sidebar.maxWidth.value).toBe(expected)
+  expect(sidebar.width.value).toBe(expected)
 })
