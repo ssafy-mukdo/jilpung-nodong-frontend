@@ -501,7 +501,8 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
 
 .chat-sidebar__account {
   gap: 10px;
-  min-block-size: 57px;
+  // 모바일 터치 영역 44px에 구분선 1px을 더한 높이다.
+  min-block-size: 45px;
   margin-inline: 26px;
   border-block-start: 1px solid var(--border);
   color: var(--text-primary);
@@ -513,11 +514,12 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
   display: grid;
   flex: none;
   place-items: center;
-  inline-size: 32px;
-  block-size: 32px;
+  inline-size: 26px;
+  block-size: 26px;
   border-radius: 50%;
   color: var(--on-brand);
   background: var(--brand-navy);
+  font-size: var(--type-caption);
 }
 
 .chat-sidebar__nickname {

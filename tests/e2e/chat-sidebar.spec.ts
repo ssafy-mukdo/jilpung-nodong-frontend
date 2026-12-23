@@ -111,7 +111,7 @@ test('계정 영역은 닉네임, 메뉴, 로그아웃을 낮은 한 줄에 담�
     }),
   )
   expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1)
-  expect((await account.boundingBox())!.height).toBeLessThanOrEqual(57)
+  expect((await account.boundingBox())!.height).toBeLessThanOrEqual(45)
 })
 
 test('사이드바 상단은 로고를 대화 제목과 같은 높이에 두고 새 상담 버튼을 가볍게 보여준다', async ({
