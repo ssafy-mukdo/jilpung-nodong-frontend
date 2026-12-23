@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { X } from '@lucide/vue'
+import { ChevronDown, X } from '@lucide/vue'
 import { computed, useTemplateRef, watch } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import type {
@@ -296,17 +296,6 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
               </dl>
             </div>
             <p v-else class="eval-card__answer">{{ card.result.answer ?? '—' }}</p>
-            <h4>출처</h4>
-            <ul v-if="card.result.sources.length" class="eval-sources">
-              <li v-for="source in card.result.sources" :key="`${source.type}-${source.id}`">
-                <p>
-                  <span class="admin-status">{{ sourceTypeLabel(source.type) }}</span>
-                  {{ source.title }}
-                </p>
-                <p v-if="sourceMeta(source)" class="eval-hint">{{ sourceMeta(source) }}</p>
-              </li>
-            </ul>
-            <p v-else class="eval-hint">출처가 없습니다.</p>
             <h4>비용</h4>
             <template v-if="card.result.cost">
               <p class="eval-hint">1,000건당 비용</p>
@@ -358,6 +347,28 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
                 </div>
               </dl>
             </template>
+            <!-- 다른 이력을 열면 다시 접히도록 key를 준다. -->
+            <details
+              v-if="card.result.sources.length"
+              :key="detail.evaluationId"
+              class="eval-card__sources"
+            >
+              <summary>
+                출처 {{ card.result.sources.length }}건<ChevronDown :size="16" aria-hidden="true" />
+              </summary>
+              <ul class="eval-sources">
+                <li v-for="source in card.result.sources" :key="`${source.type}-${source.id}`">
+                  <p>
+                    <span class="admin-status">{{ sourceTypeLabel(source.type) }}</span>
+                    {{ source.title }}
+                  </p>
+                  <p v-if="sourceMeta(source)" class="eval-hint">{{ sourceMeta(source) }}</p>
+                </li>
+              </ul>
+            </details>
+            <p v-else class="eval-card__sources eval-card__sources--empty eval-hint">
+              출처가 없습니다.
+            </p>
           </article>
         </div>
       </template>
@@ -600,10 +611,39 @@ dt {
   background: #f7e8e8;
   color: var(--danger);
 }
+.eval-card__sources {
+  // 카드 높이가 달라도 맨 아래에 붙인다.
+  margin-block-start: auto;
+  border-block-start: 1px solid var(--border);
+  summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: 44px;
+    color: var(--selected-text);
+    font-size: var(--type-label);
+    cursor: pointer;
+    &::-webkit-details-marker {
+      display: none;
+    }
+    svg {
+      margin-inline-start: auto;
+      transition: rotate var(--motion-normal) var(--motion-ease);
+    }
+  }
+  &[open] summary svg {
+    rotate: 180deg;
+  }
+  &--empty {
+    display: flex;
+    align-items: center;
+    min-block-size: 44px;
+  }
+}
 .eval-sources {
   display: grid;
   gap: var(--space-3);
-  padding: 0;
+  padding: var(--space-2) 0 0;
   list-style: none;
 }
 .eval-cost__total {
@@ -682,7 +722,8 @@ dt {
 }
 @media (prefers-reduced-motion: reduce) {
   .eval-result,
-  .eval-result::backdrop {
+  .eval-result::backdrop,
+  .eval-card__sources summary svg {
     transition: none;
   }
 }

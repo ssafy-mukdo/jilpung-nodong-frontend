@@ -105,6 +105,8 @@ const comparisonSummary = (page: Page) =>
 const historyTable = (page: Page) => page.getByRole('table', { name: '내 비교 이력', exact: true })
 const historyButtons = (page: Page) => historyTable(page).getByRole('button')
 const costBadges = (page: Page) => historyTable(page).locator('.admin-status')
+const sourcesToggle = (scope: Locator) => scope.locator('summary')
+const sourceList = (scope: Locator) => scope.locator('.eval-sources')
 const value = (scope: Locator, term: string) =>
   scope
     .locator('dt', { hasText: new RegExp(`^${term.replace(/[()]/g, '\\$&')}$`) })
@@ -165,7 +167,10 @@ test('FAQ 채택 결과를 두 카드와 요약으로 보여주고 비교 요청
   ])
   await expect(baseline.locator('dt', { hasText: '토큰' })).toHaveCount(0)
   await expect(baseline.getByRole('heading', { name: 'FAQ 지표' })).toHaveCount(0)
-  await expect(baseline.getByText(faqDetail.baseline.sources[0]!.title)).toBeVisible()
+  const sourceTitle = baseline.getByText(faqDetail.baseline.sources[0]!.title)
+  await expect(sourceTitle).toBeHidden()
+  await sourcesToggle(baseline).click()
+  await expect(sourceTitle).toBeVisible()
   await expect(baseline.getByText(/문서번호|답변일/)).toHaveCount(0)
   await expect(value(optimized, '응답 경로')).toHaveText('FAQ')
   await expect(costTotal(optimized)).toHaveText('$0.02')
@@ -852,9 +857,58 @@ test('C01 이력 상세는 후보 없는 탈락과 늘어난 응답 시간을 �
     '$0.01 미만',
     '입력 38, 출력 0 토큰',
   ])
+  await sourcesToggle(optimized).click()
   await expect(
     optimized.getByText('문서번호 근로기준정책과-202, 답변일 2024-05-14', { exact: true }),
   ).toBeVisible()
+})
+
+test('출처는 카드 맨 아래에 접혀 있고 카드마다 키보드로 따로 펼친다', async ({ page }) => {
+  await mockApi(page)
+  await open(page)
+  await historyButtons(page).first().click()
+  const baseline = card(page, BASELINE)
+  const optimized = card(page, OPTIMIZED)
+  for (const scope of [baseline, optimized]) {
+    await expect(sourcesToggle(scope)).toHaveText('출처 1건')
+    await expect(sourceList(scope)).toBeHidden()
+    // 접힌 동안에는 읽어 주지도 않는다.
+    await expect(sourceList(scope).getByRole('listitem')).toHaveCount(0)
+    expect((await sourcesToggle(scope).boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    // 내용이 짧은 카드에서도 카드 바닥에 붙는다.
+    const outer = (await scope.boundingBox())!
+    const inner = (await scope.locator('details').boundingBox())!
+    expect(outer.y + outer.height - (inner.y + inner.height)).toBeLessThanOrEqual(26)
+  }
+
+  await sourcesToggle(baseline).focus()
+  await page.keyboard.press('Tab')
+  await expect(sourcesToggle(optimized)).toBeFocused()
+
+  await sourcesToggle(baseline).focus()
+  await page.keyboard.press('Enter')
+  await expect(sourceList(baseline).getByRole('listitem')).toHaveCount(1)
+  await expect(sourceList(optimized)).toBeHidden()
+  await page.keyboard.press('Space')
+  await expect(sourceList(baseline)).toBeHidden()
+
+  await sourcesToggle(optimized).focus()
+  await page.keyboard.press('Space')
+  await expect(sourceList(optimized)).toBeVisible()
+  await expect(sourceList(baseline)).toBeHidden()
+})
+
+test('다른 이력을 열면 출처는 다시 접힌다', async ({ page }) => {
+  await openSpecHistory(page)
+  await historyButtons(page).first().click()
+  await sourcesToggle(card(page, OPTIMIZED)).click()
+  await expect(sourceList(card(page, OPTIMIZED))).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(resultPanel(page)).toBeHidden()
+
+  await historyButtons(page).last().click()
+  await expect(resultPanel(page)).toContainText(a01Detail.content)
+  await expect(sourceList(card(page, OPTIMIZED))).toBeHidden()
 })
 
 test('이력 상세를 받는 동안 닫으면 늦은 응답이 패널을 다시 열지 않는다', async ({ page }) => {
@@ -1187,6 +1241,10 @@ test('375px 폭에서 긴 내용이 있어도 가로로 넘치지 않는다', as
     'FAQ 검색 임베딩 text-embedding-3-small',
   ])
   await expect(costSummary(page).first()).toBeVisible()
+  for (const name of [BASELINE, OPTIMIZED]) {
+    await sourcesToggle(card(page, name)).click()
+    await expect(sourceList(card(page, name))).toBeVisible()
+  }
   expect(
     await comparisonSummary(page).evaluate((element) => element.scrollWidth <= element.clientWidth),
   ).toBe(true)
@@ -1388,6 +1446,10 @@ test('375px 폭에서 결과 패널은 화면을 채우고 가로로 넘치지 �
   await expect(card(page, BASELINE)).toBeVisible()
   const panel = resultPanel(page)
   await expect.poll(() => panel.boundingBox()).toEqual({ x: 0, y: 0, width: 375, height: 812 })
+  for (const name of [BASELINE, OPTIMIZED]) {
+    await sourcesToggle(card(page, name)).click()
+    await expect(sourceList(card(page, name))).toBeVisible()
+  }
   for (const area of [panel, panel.locator('.eval-result__body')]) {
     expect(await area.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
   }
