@@ -609,11 +609,11 @@ test('이력 더 보기는 받은 커서를 그대로 보내고 행을 이어 �
   await open(page)
   await expect(historyButtons(page)).toHaveCount(2)
   await page.getByRole('button', { name: '더 보기', exact: true }).click()
-  await expect(historyButtons(page)).toHaveText([
-    question,
-    olderRow.content,
-    secondHistoryPage.content[0]!.content,
-  ])
+  // 넓은 화면에서는 버튼에 질문만 보인다.
+  await expect(historyButtons(page)).toHaveText(
+    [question, olderRow.content, secondHistoryPage.content[0]!.content],
+    { useInnerText: true },
+  )
   await expect(page.getByRole('button', { name: '더 보기', exact: true })).toHaveCount(0)
   expect(api.of(LIST).map((call) => call.query)).toEqual([
     { size: '20' },
@@ -760,7 +760,9 @@ test('비용 조회가 403이면 권한 안내로 이동한다', async ({ page }
 })
 
 for (const width of [900, 375]) {
-  test(`${width}px 폭에서 비용 결과는 가로로 밀지 않아도 보인다`, async ({ page }) => {
+  test(`${width}px 폭에서 이력 표는 가로로 밀지 않아도 비용 결과와 질문이 보인다`, async ({
+    page,
+  }) => {
     // 가장 긴 문구와 긴 질문으로 본다.
     const comparison = {
       ...increasedDetail.comparison,
@@ -778,14 +780,40 @@ for (const width of [900, 375]) {
     const badge = costBadges(page)
     await expect(badge).toHaveText('0.1% 미만 손해')
     await page.evaluate(() => document.fonts.ready)
-    const area = page.locator('.admin-table-scroll')
-    const { scrollLeft, right } = await area.evaluate((element) => ({
-      scrollLeft: element.scrollLeft,
-      right: element.getBoundingClientRect().left + element.clientLeft + element.clientWidth,
-    }))
-    expect(scrollLeft).toBe(0)
-    const box = (await badge.boundingBox())!
-    expect(box.x + box.width).toBeLessThanOrEqual(right)
+    const { overflow, left, right } = await page
+      .locator('.admin-table-scroll')
+      .evaluate((element) => {
+        const left = element.getBoundingClientRect().left + element.clientLeft
+        return {
+          overflow: element.scrollWidth - element.clientWidth,
+          left,
+          right: left + element.clientWidth,
+        }
+      })
+    expect(overflow).toBe(0)
+    const badgeBox = (await badge.boundingBox())!
+    expect(badgeBox.x).toBeGreaterThanOrEqual(left)
+    // 패널을 여는 버튼이라 읽고 누를 만큼 넓어야 한다.
+    const button = (await historyButtons(page).boundingBox())!
+    expect(button.x).toBeGreaterThan(badgeBox.x + badgeBox.width)
+    expect(button.width).toBeGreaterThanOrEqual(160)
+    expect(button.x + button.width).toBeLessThanOrEqual(right)
+    // 배지는 질문의 첫 줄과 나란하다.
+    const text = historyTable(page).getByText(longHistoryPage.content[0]!.content)
+    const firstLine = await text.evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element.firstChild!)
+      const line = range.getClientRects()[0]!
+      return line.top + line.height / 2
+    })
+    expect(Math.abs(badgeBox.y + badgeBox.height / 2 - firstLine)).toBeLessThanOrEqual(4)
+    // 열이 줄어도 같은 질문을 구분할 시각과 응답 경로는 남고, 그 줄을 눌러도 열린다.
+    await expect(historyTable(page).getByRole('columnheader')).toHaveText(['비용 결과', '질문'])
+    await expect(historyButtons(page)).toContainText(/ KST, 응답 경로 FAQ$/)
+    const route = historyTable(page).getByText('응답 경로 FAQ', { exact: true })
+    expect(await route.evaluate((element) => element.getClientRects().length)).toBe(1)
+    await route.click()
+    await expect(page.getByRole('dialog')).toBeVisible()
   })
 }
 

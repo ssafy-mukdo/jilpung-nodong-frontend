@@ -224,10 +224,10 @@ const contentDescribedBy = computed(() =>
           <table class="admin-table" aria-labelledby="eval-history-heading">
             <thead>
               <tr>
-                <th scope="col">실행 시각 (KST)</th>
+                <th scope="col" class="eval-history__time">실행 시각 (KST)</th>
                 <th scope="col">비용 결과</th>
                 <th scope="col">질문</th>
-                <th scope="col">개선 방식 응답 경로</th>
+                <th scope="col" class="eval-history__route">개선 방식 응답 경로</th>
               </tr>
             </thead>
             <tbody>
@@ -242,7 +242,7 @@ const contentDescribedBy = computed(() =>
                     costOf(row).label
                   }}</span>
                 </td>
-                <th scope="row">
+                <th scope="row" class="eval-history__name">
                   <button
                     type="button"
                     class="eval-history__question"
@@ -250,10 +250,17 @@ const contentDescribedBy = computed(() =>
                     :aria-current="row.evaluationId === selectedId ? 'true' : undefined"
                     @click="selectHistory(row.evaluationId, $event)"
                   >
-                    {{ row.content }}
+                    <span class="eval-history__text">{{ row.content }}</span>
+                    <!-- 좁은 화면에서 숨기는 두 열을 대신한다. -->
+                    <span class="eval-history__meta eval-hint">
+                      {{ formatKstDateTime(row.createdAt) }} KST,
+                      <span>응답 경로 {{ responseTypeLabel(row.optimizedResponseType) }}</span>
+                    </span>
                   </button>
                 </th>
-                <td>{{ responseTypeLabel(row.optimizedResponseType) }}</td>
+                <td class="eval-history__route">
+                  {{ responseTypeLabel(row.optimizedResponseType) }}
+                </td>
               </tr>
             </tbody>
           </table>
@@ -433,6 +440,7 @@ textarea {
   }
 }
 .admin-table-scroll {
+  container-type: inline-size;
   min-inline-size: 0;
   max-inline-size: 100%;
   overflow: auto;
@@ -473,9 +481,14 @@ textarea {
 .eval-history__time {
   white-space: nowrap;
 }
+// 다른 열이 쓰고 남은 폭을 모두 쓰되, 긴 질문이 표를 밀어내지 않게 한다.
+.eval-history__name {
+  inline-size: 100%;
+  max-inline-size: 0;
+}
 .eval-history__question {
   display: block;
-  inline-size: clamp(10rem, 30vw, 24rem);
+  inline-size: 100%;
   min-block-size: 44px;
   overflow: hidden;
   border: 0;
@@ -489,6 +502,40 @@ textarea {
   &:disabled {
     color: var(--text-muted);
     cursor: not-allowed;
+  }
+}
+.eval-history__meta {
+  display: none;
+  font-weight: 400;
+  span {
+    white-space: nowrap;
+  }
+}
+@container (max-width: 640px) {
+  .admin-table {
+    thead th,
+    tbody th,
+    td {
+      padding-inline: 12px;
+      vertical-align: top;
+    }
+  }
+  .eval-history__time,
+  .eval-history__route {
+    display: none;
+  }
+  .eval-history__meta {
+    display: block;
+  }
+  .eval-history__question {
+    white-space: normal;
+  }
+  .eval-history__text {
+    display: -webkit-box;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
 }
 .eval-history__more {
