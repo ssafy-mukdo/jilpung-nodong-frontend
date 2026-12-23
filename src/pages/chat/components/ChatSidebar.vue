@@ -155,10 +155,8 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
             type="search"
             placeholder="상담 제목 검색"
             aria-label="상담 제목 검색"
-            aria-describedby="chat-room-search-hint"
             @keydown.esc.stop.prevent="toggleSearch"
           />
-          <p id="chat-room-search-hint">불러온 상담 제목에서 검색합니다.</p>
         </div>
       </div>
     </Transition>
@@ -380,12 +378,6 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
       border-color: var(--text-secondary);
       outline-color: transparent;
     }
-  }
-
-  p {
-    margin: var(--space-1) 0 var(--space-2);
-    color: var(--text-secondary);
-    font-size: var(--type-caption);
   }
 }
 

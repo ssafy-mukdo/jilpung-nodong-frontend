@@ -154,10 +154,12 @@ test('상담 검색 바는 파란 외곽선 없이 부드럽게 펼쳐지고 접
   })
 
   await page.getByRole('button', { name: '상담 검색', exact: true }).click()
+  await expect(panel).toHaveText('')
+  await expect(input).not.toHaveAttribute('aria-describedby')
   await expect(input).toBeFocused()
   await expect(input).toHaveCSS('outline-color', 'rgba(0, 0, 0, 0)')
   await expect.poll(transitions).toEqual(['grid-template-rows', 'opacity'])
-  await expect.poll(async () => (await panel.boundingBox())!.height).toBeGreaterThan(60)
+  await expect.poll(async () => (await panel.boundingBox())!.height).toBe(44)
 
   await page.keyboard.press('Escape')
   await expect(panel).toBeHidden()
