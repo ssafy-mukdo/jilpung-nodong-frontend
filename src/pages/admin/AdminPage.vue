@@ -786,6 +786,8 @@ input {
   overflow: auto;
   scrollbar-color: var(--outline) var(--sidebar);
   border-block-start: 1px solid var(--border);
+  // 펼친 상세가 표 전체가 아니라 보이는 폭(100cqi)에 맞춘다.
+  container-type: inline-size;
   // 패널이 넘침을 자르므로 초점 테두리를 안쪽에 그린다.
   &:focus-visible {
     outline-offset: -2px;
@@ -838,9 +840,17 @@ input {
     padding-inline-end: calc(var(--inset) - 13px);
     text-align: end;
   }
+  // 표가 보이는 폭보다 넓어도 펼침 버튼은 오른쪽 끝에 남고, 밑으로 지나가는 글자는 흐려진다.
+  tbody tr:not(.admin-table__detail) td:last-child {
+    position: sticky;
+    inset-inline-end: 0;
+    background: linear-gradient(to right, transparent, var(--row-background, var(--surface)) 8px);
+  }
   .admin-table__expanded,
   .admin-table__detail {
-    background: var(--sidebar);
+    --row-background: var(--sidebar);
+
+    background: var(--row-background);
   }
   .admin-table__detail td {
     padding: 20px var(--inset) 24px;
@@ -884,6 +894,9 @@ input {
   }
 }
 .admin-detail {
+  position: sticky;
+  inset-inline-start: var(--inset);
+  inline-size: calc(100cqi - var(--inset) * 2);
   display: flex;
   flex-wrap: wrap;
   gap: 20px 32px;

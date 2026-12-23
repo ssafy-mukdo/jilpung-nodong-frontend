@@ -283,6 +283,31 @@ test('모바일에서 메뉴로 진입하고 상세와 필터를 가로 넘침 �
   expect(requests).toEqual([])
 })
 
+test('표가 화면보다 넓어도 상세 버튼과 펼친 상세는 옆으로 밀지 않고 보인다', async ({ page }) => {
+  await mockSession(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/admin')
+  const table = page.getByRole('region', { name: /요청 내역 표/ })
+  const detail = page.locator('.admin-detail')
+  // 스크롤 위치가 소수로 끝나므로 픽셀 단위로 비교한다.
+  const sides = async (item: typeof table) => {
+    const box = (await item.boundingBox())!
+    return { left: Math.round(box.x), right: Math.round(box.x + box.width) }
+  }
+
+  await expect(details(page)).toHaveCount(3)
+  const view = await sides(table)
+  expect(await table.evaluate((item) => item.scrollWidth - item.clientWidth)).toBeGreaterThan(0)
+  for (const button of await details(page).all())
+    expect((await sides(button)).right).toBeLessThanOrEqual(view.right)
+
+  await details(page).first().click()
+  const inside = { left: view.left + 16, right: view.right - 16 }
+  expect(await sides(detail)).toEqual(inside)
+  await table.evaluate((item) => item.scrollTo(item.scrollWidth, 0))
+  expect(await sides(detail)).toEqual(inside)
+})
+
 test('로딩 상태를 알리고 완료 후 요청을 표시한다', async ({ page }) => {
   await page.goto('/dev/admin?scenario=loading')
   const summary = page.getByRole('region', { name: '기간 요약', exact: true })
