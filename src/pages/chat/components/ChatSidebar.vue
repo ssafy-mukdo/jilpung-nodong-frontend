@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { ArrowRight, LogOut, MessageCircle, MessageCirclePlus, Search, X } from '@lucide/vue'
+import {
+  ArrowRight,
+  BarChart3,
+  LogOut,
+  MessageCircle,
+  MessageCirclePlus,
+  Search,
+  UserCog,
+  X,
+} from '@lucide/vue'
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import BrandSignature from '@/components/common/BrandSignature.vue'
@@ -224,15 +233,25 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
         <span class="chat-sidebar__avatar" aria-hidden="true">{{ initial }}</span>
         <div class="chat-sidebar__identity">
           <span class="chat-sidebar__nickname" :title="nickname">{{ nickname }}</span>
-          <RouterLink class="chat-sidebar__settings" :to="{ name: 'member' }">
-            회원정보 관리
-          </RouterLink>
-          <RouterLink
-            v-if="auth.member?.memberRole === 'ADMIN'"
-            class="chat-sidebar__settings"
-            :to="{ name: 'admin' }"
-            >관리자 통계</RouterLink
-          >
+          <div class="chat-sidebar__menu">
+            <RouterLink
+              class="chat-sidebar__icon"
+              :to="{ name: 'member' }"
+              aria-label="회원정보 관리"
+              title="회원정보 관리"
+            >
+              <UserCog :size="18" aria-hidden="true" />
+            </RouterLink>
+            <RouterLink
+              v-if="auth.member?.memberRole === 'ADMIN'"
+              class="chat-sidebar__icon"
+              :to="{ name: 'admin' }"
+              aria-label="관리자 통계"
+              title="관리자 통계"
+            >
+              <BarChart3 :size="18" aria-hidden="true" />
+            </RouterLink>
+          </div>
         </div>
       </div>
       <BaseButton
@@ -294,8 +313,8 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
   display: inline-grid;
   flex: none;
   place-items: center;
-  inline-size: 44px;
-  block-size: 44px;
+  inline-size: var(--icon-size, 44px);
+  block-size: var(--icon-size, 44px);
   padding: 0;
   border: 0;
   border-radius: var(--radius-control);
@@ -481,17 +500,12 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
   max-inline-size: 100%;
 }
 
-.chat-sidebar__settings {
-  display: inline-flex;
-  align-items: center;
-  min-block-size: 28px;
-  color: var(--brand-navy);
-  font-size: var(--type-caption);
-  text-underline-offset: 3px;
+.chat-sidebar__menu {
+  --icon-size: 32px;
 
-  &:hover {
-    color: var(--brand-blue);
-  }
+  display: flex;
+  // 버튼 여백만큼 당겨 첫 아이콘을 닉네임 왼쪽 끝에 맞춘다.
+  margin-inline-start: calc((18px - var(--icon-size)) / 2);
 }
 
 .chat-sidebar__logout {
@@ -519,6 +533,10 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
 @media (max-width: 720px) {
   .chat-sidebar__return {
     display: inline-grid;
+  }
+
+  .chat-sidebar__menu {
+    --icon-size: 44px;
   }
 }
 

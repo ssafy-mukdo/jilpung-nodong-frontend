@@ -58,6 +58,25 @@ test('비회원은 로그인으로 이동하고 일반 회원은 메뉴가 숨�
   expect(requests).toEqual([])
 })
 
+test('상담 사이드바의 계정 메뉴는 이름을 가진 아이콘으로 가로로 나열된다', async ({ page }) => {
+  await mockSession(page)
+  await page.goto('/chat')
+  const sidebar = page.getByRole('complementary', { name: '내 상담' })
+  const member = sidebar.getByRole('link', { name: '회원정보 관리', exact: true })
+  const metrics = sidebar.getByRole('link', { name: '관리자 통계', exact: true })
+  for (const [link, name] of [
+    [member, '회원정보 관리'],
+    [metrics, '관리자 통계'],
+  ] as const) {
+    await expect(link).toHaveText('')
+    await expect(link).toHaveAttribute('title', name)
+    await expect(link.locator('svg')).toBeVisible()
+  }
+  const [memberBox, metricsBox] = [await member.boundingBox(), await metrics.boundingBox()]
+  expect(metricsBox!.y).toBe(memberBox!.y)
+  expect(metricsBox!.x).toBeGreaterThanOrEqual(memberBox!.x + memberBox!.width)
+})
+
 test('관리자가 메뉴로 진입하고 요청 상세를 키보드로 펼친다', async ({ page }, testInfo) => {
   const requests = await mockSession(page)
   await page.goto('/chat')
