@@ -165,6 +165,22 @@ test('더보기 뒤 상태와 응답 유형을 바꾸면 목록과 커서를 초
   expect(requests).toEqual([])
 })
 
+test('요청 내역은 요약과 떨어진 패널이고 표가 안쪽 폭을 채운다', async ({ page }) => {
+  await mockSession(page)
+  await page.goto('/admin')
+  await expect(details(page)).toHaveCount(3)
+  const panel = page.locator('.admin-requests')
+  await expect(panel).toHaveCSS('border-top-width', '1px')
+  await expect(panel).toHaveCSS('border-top-style', 'solid')
+  await expect(panel).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  const box = (await panel.boundingBox())!
+  const table = (await page.locator('.admin-table-scroll').boundingBox())!
+  expect(table.x - box.x).toBeCloseTo(1, 1)
+  expect(box.x + box.width - (table.x + table.width)).toBeCloseTo(1, 1)
+  const summary = (await page.locator('.admin-summary').boundingBox())!
+  expect(box.y - (summary.y + summary.height)).toBeGreaterThanOrEqual(40)
+})
+
 test('기간 오류를 표시하고 기간 변경 후 목록을 처음부터 조회한다', async ({ page }) => {
   const requests = await mockSession(page)
   await page.goto('/admin')

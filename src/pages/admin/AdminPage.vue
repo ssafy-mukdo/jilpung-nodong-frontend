@@ -793,7 +793,6 @@ input {
   flex-wrap: wrap;
   gap: 20px 32px;
   padding-block: 24px;
-  border-block-end: 1px solid var(--border);
   > div {
     flex: 1 1 125px;
   }
@@ -812,10 +811,29 @@ input {
     white-space: nowrap;
   }
 }
+.admin-requests {
+  --inset: 24px;
+
+  margin-block-start: 40px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+  background: var(--surface);
+  .admin-section-heading {
+    margin: 0;
+    padding: 20px var(--inset) 16px;
+  }
+  .admin-feedback {
+    padding-inline: var(--inset);
+    border-width: 1px 0 0;
+    border-radius: 0;
+    background: transparent;
+  }
+}
 .admin-filters {
   flex-wrap: wrap;
   gap: 12px 16px;
-  margin-block-end: 20px;
+  padding: 0 var(--inset) 20px;
   p {
     flex: 1 1 220px;
     align-self: end;
@@ -829,8 +847,11 @@ input {
   max-inline-size: 100%;
   overflow: auto;
   scrollbar-color: var(--outline) var(--sidebar);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
+  border-block-start: 1px solid var(--border);
+  // 패널이 넘침을 자르므로 초점 테두리를 안쪽에 그린다.
+  &:focus-visible {
+    outline-offset: -2px;
+  }
 }
 .admin-table {
   inline-size: 100%;
@@ -868,16 +889,24 @@ input {
   td {
     white-space: nowrap;
   }
+  th:first-child,
+  td:first-child {
+    padding-inline-start: var(--inset);
+  }
   td:last-child {
     inline-size: 60px;
     padding: 6px;
+    // 44px 버튼 안 18px 아이콘의 오른쪽 끝을 --inset 선에 맞춘다.
+    padding-inline-end: calc(var(--inset) - 13px);
+    text-align: end;
   }
   .admin-table__expanded,
   .admin-table__detail {
     background: var(--sidebar);
   }
   .admin-table__detail td {
-    padding: 20px 24px 24px;
+    padding: 20px var(--inset) 24px;
+    text-align: start;
   }
 }
 .admin-status {
@@ -973,7 +1002,7 @@ input {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding-block: 16px;
+  padding: 16px var(--inset);
   color: var(--text-secondary);
   font-size: var(--type-caption);
   .base-button {
@@ -1004,6 +1033,7 @@ input {
 .admin-requests__loading {
   display: grid;
   gap: 8px;
+  padding: 0 var(--inset) var(--inset);
 }
 .admin-sr-only,
 .admin-page__skip:not(:focus) {
@@ -1127,6 +1157,13 @@ input {
   .admin-response__heading {
     flex-wrap: wrap;
     gap: 8px;
+  }
+  .admin-requests {
+    --inset: 16px;
+  }
+  // 오른쪽 여백이 3px이라 기본 offset이면 초점 테두리가 잘린다.
+  .admin-expand:focus-visible {
+    outline-offset: 0;
   }
   .admin-filters {
     select {
