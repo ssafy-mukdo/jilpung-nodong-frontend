@@ -65,12 +65,16 @@ test('끝까지 끌면 280px과 480px에서 멈추고 280px에서도 계정 영�
   await dragHandle(page, () => 0)
   await expectSidebarWidth(page, 280)
 
-  for (const selector of ['.chat-sidebar__account', 'html']) {
+  for (const selector of ['.chat-sidebar', 'html']) {
     const overflow = await page
       .locator(selector)
       .evaluate((element) => element.scrollWidth - element.clientWidth)
     expect(overflow, selector).toBeLessThanOrEqual(0)
   }
+  // 버튼의 투명한 여백은 빼고, 보이는 아이콘이 계정 영역 안에서 끝나는지 본다.
+  const account = (await page.locator('.chat-sidebar__account').boundingBox())!
+  const lastIcon = (await page.locator('.chat-sidebar__logout svg').boundingBox())!
+  expect(lastIcon.x + lastIcon.width).toBeLessThanOrEqual(account.x + account.width)
 
   const boxes = await Promise.all(
     [
@@ -86,6 +90,28 @@ test('끝까지 끌면 280px과 480px에서 멈추고 280px에서도 계정 영�
       expect(overlaps, JSON.stringify([a, b])).toBe(false)
     }
   }
+})
+
+test('계정 영역은 닉네임, 메뉴, 로그아웃을 낮은 한 줄에 담는다', async ({ page }) => {
+  await mockSession(page)
+  await page.goto('/chat')
+  const account = page.locator('.chat-sidebar__account')
+  const logout = account.getByRole('button', { name: '로그아웃', exact: true })
+  await expect(logout).toHaveAttribute('title', '로그아웃')
+
+  const centers = await Promise.all(
+    [
+      account.locator('.chat-sidebar__nickname'),
+      account.getByRole('link', { name: '회원정보 관리', exact: true }),
+      account.getByRole('link', { name: '관리자 통계', exact: true }),
+      logout,
+    ].map(async (item) => {
+      const box = (await item.boundingBox())!
+      return box.y + box.height / 2
+    }),
+  )
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1)
+  expect((await account.boundingBox())!.height).toBeLessThanOrEqual(57)
 })
 
 test('키보드 화살표로 16px씩 조절하고 현재 값을 알린다', async ({ page }) => {

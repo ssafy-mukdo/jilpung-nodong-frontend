@@ -229,40 +229,37 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
     </nav>
 
     <footer class="chat-sidebar__account">
-      <div class="chat-sidebar__member">
-        <span class="chat-sidebar__avatar" aria-hidden="true">{{ initial }}</span>
-        <div class="chat-sidebar__identity">
-          <span class="chat-sidebar__nickname" :title="nickname">{{ nickname }}</span>
-          <div class="chat-sidebar__menu">
-            <RouterLink
-              class="chat-sidebar__icon"
-              :to="{ name: 'member' }"
-              aria-label="회원정보 관리"
-              title="회원정보 관리"
-            >
-              <UserCog :size="18" aria-hidden="true" />
-            </RouterLink>
-            <RouterLink
-              v-if="auth.member?.memberRole === 'ADMIN'"
-              class="chat-sidebar__icon"
-              :to="{ name: 'admin' }"
-              aria-label="관리자 통계"
-              title="관리자 통계"
-            >
-              <BarChart3 :size="18" aria-hidden="true" />
-            </RouterLink>
-          </div>
-        </div>
+      <span class="chat-sidebar__avatar" aria-hidden="true">{{ initial }}</span>
+      <span class="chat-sidebar__nickname" :title="nickname">{{ nickname }}</span>
+      <div class="chat-sidebar__menu">
+        <RouterLink
+          class="chat-sidebar__icon"
+          :to="{ name: 'member' }"
+          aria-label="회원정보 관리"
+          title="회원정보 관리"
+        >
+          <UserCog :size="18" aria-hidden="true" />
+        </RouterLink>
+        <RouterLink
+          v-if="auth.member?.memberRole === 'ADMIN'"
+          class="chat-sidebar__icon"
+          :to="{ name: 'admin' }"
+          aria-label="관리자 통계"
+          title="관리자 통계"
+        >
+          <BarChart3 :size="18" aria-hidden="true" />
+        </RouterLink>
+        <BaseButton
+          class="chat-sidebar__logout"
+          variant="secondary"
+          :loading="logoutPending"
+          aria-label="로그아웃"
+          title="로그아웃"
+          @click="emit('logout')"
+        >
+          <LogOut :size="18" aria-hidden="true" />
+        </BaseButton>
       </div>
-      <BaseButton
-        class="chat-sidebar__logout"
-        variant="secondary"
-        :loading="logoutPending"
-        @click="emit('logout')"
-      >
-        <LogOut :size="16" aria-hidden="true" />
-        로그아웃
-      </BaseButton>
     </footer>
   </aside>
 </template>
@@ -284,8 +281,7 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
 
 .chat-sidebar__brand,
 .chat-sidebar__heading,
-.chat-sidebar__account,
-.chat-sidebar__member {
+.chat-sidebar__account {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -466,14 +462,10 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
 }
 
 .chat-sidebar__account {
-  min-block-size: 83px;
+  gap: 10px;
+  min-block-size: 57px;
   margin-inline: 26px;
   border-block-start: 1px solid var(--border);
-}
-
-.chat-sidebar__member {
-  min-inline-size: 0;
-  gap: 10px;
   color: var(--text-primary);
   font-size: var(--type-label);
   font-weight: 650;
@@ -483,42 +475,35 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
   display: grid;
   flex: none;
   place-items: center;
-  inline-size: 36px;
-  block-size: 36px;
+  inline-size: 32px;
+  block-size: 32px;
   border-radius: 50%;
   color: var(--on-brand);
   background: var(--brand-navy);
 }
 
-.chat-sidebar__identity {
-  display: grid;
-  justify-items: start;
-  min-inline-size: 0;
-}
-
 .chat-sidebar__nickname {
-  max-inline-size: 100%;
+  flex: 1;
 }
 
 .chat-sidebar__menu {
   --icon-size: 32px;
 
   display: flex;
-  // 버튼 여백만큼 당겨 첫 아이콘을 닉네임 왼쪽 끝에 맞춘다.
-  margin-inline-start: calc((18px - var(--icon-size)) / 2);
+  flex: none;
+  // 버튼 여백만큼 밀어 마지막 아이콘을 구분선 오른쪽 끝에 맞춘다.
+  margin-inline-end: calc((18px - var(--icon-size)) / 2);
 }
 
 .chat-sidebar__logout {
-  --control-height: 44px;
+  --control-height: var(--icon-size);
   --button-background: transparent;
   --button-hover-background: var(--surface);
   --button-border: transparent;
   --button-text: var(--text-secondary);
 
-  flex: none;
-  padding-inline: var(--space-2);
-  font-size: var(--type-caption);
-  font-weight: 550;
+  inline-size: var(--icon-size);
+  padding: 0;
 }
 
 .chat-sr-only {
@@ -544,10 +529,6 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
   .chat-sidebar__top {
     gap: var(--space-2);
     padding-block: var(--space-2);
-  }
-
-  .chat-sidebar__account {
-    min-block-size: 57px;
   }
 }
 </style>
