@@ -276,77 +276,85 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
                 evaluationStatusLabel(card.result.status)
               }}</span>
             </header>
-            <dl class="eval-metrics">
-              <div>
-                <dt>응답 경로</dt>
-                <dd>{{ responseTypeLabel(card.result.responseType) }}</dd>
-              </div>
-            </dl>
-            <div v-if="card.result.status === 'FAILED'" class="eval-card__failure">
-              <p>이 방식은 답변을 만들지 못했습니다.</p>
+            <div class="eval-card__reply">
               <dl class="eval-metrics">
                 <div>
-                  <dt>실패 사유</dt>
-                  <dd>{{ errorCodeLabel(card.result.errorCode) }}</dd>
-                </div>
-                <div>
-                  <dt>오류 코드</dt>
-                  <dd>{{ card.result.errorCode ?? '—' }}</dd>
+                  <dt>응답 경로</dt>
+                  <dd>{{ responseTypeLabel(card.result.responseType) }}</dd>
                 </div>
               </dl>
+              <div v-if="card.result.status === 'FAILED'" class="eval-card__failure">
+                <p>이 방식은 답변을 만들지 못했습니다.</p>
+                <dl class="eval-metrics">
+                  <div>
+                    <dt>실패 사유</dt>
+                    <dd>{{ errorCodeLabel(card.result.errorCode) }}</dd>
+                  </div>
+                  <div>
+                    <dt>오류 코드</dt>
+                    <dd>{{ card.result.errorCode ?? '—' }}</dd>
+                  </div>
+                </dl>
+              </div>
+              <p v-else class="eval-card__answer">{{ card.result.answer ?? '—' }}</p>
             </div>
-            <p v-else class="eval-card__answer">{{ card.result.answer ?? '—' }}</p>
-            <h4>비용</h4>
-            <template v-if="card.result.cost">
-              <p class="eval-hint">1,000건당 비용</p>
-              <p class="eval-cost__total">
-                {{ formatUsdPer1000(card.result.cost.totalCostUsd) }}
-              </p>
-              <ul v-if="card.result.cost.models.length" class="eval-cost__models">
-                <li v-for="row in card.result.cost.models" :key="`${row.role}-${row.model}`">
-                  <p class="eval-cost__name">
-                    {{ costRoleLabel(row.role) }}
-                    <span>{{ row.model }}</span>
+            <div class="eval-card__figures">
+              <div class="eval-card__group">
+                <h4>비용</h4>
+                <template v-if="card.result.cost">
+                  <p class="eval-hint">1,000건당 비용</p>
+                  <p class="eval-cost__total">
+                    {{ formatUsdPer1000(card.result.cost.totalCostUsd) }}
                   </p>
-                  <p class="eval-cost__amount">
-                    {{ row.costUsd == null ? '비용 미산정' : formatUsdPer1000(row.costUsd) }}
+                  <ul v-if="card.result.cost.models.length" class="eval-cost__models">
+                    <li v-for="row in card.result.cost.models" :key="`${row.role}-${row.model}`">
+                      <p class="eval-cost__name">
+                        {{ costRoleLabel(row.role) }}
+                        <span>{{ row.model }}</span>
+                      </p>
+                      <p class="eval-cost__amount">
+                        {{ row.costUsd == null ? '비용 미산정' : formatUsdPer1000(row.costUsd) }}
+                      </p>
+                      <p class="eval-hint">{{ formatModelTokens(row) }}</p>
+                    </li>
+                  </ul>
+                  <p v-if="card.result.cost.hasUnpricedModel" class="eval-hint">
+                    {{
+                      card.result.cost.totalCostUsd == null
+                        ? '비용을 계산하지 못한 모델이 있어 총합을 구하지 못했습니다.'
+                        : '비용을 계산하지 못한 모델이 있어 총합은 일부만 반영한 값입니다.'
+                    }}
                   </p>
-                  <p class="eval-hint">{{ formatModelTokens(row) }}</p>
-                </li>
-              </ul>
-              <p v-if="card.result.cost.hasUnpricedModel" class="eval-hint">
-                {{
-                  card.result.cost.totalCostUsd == null
-                    ? '비용을 계산하지 못한 모델이 있어 총합을 구하지 못했습니다.'
-                    : '비용을 계산하지 못한 모델이 있어 총합은 일부만 반영한 값입니다.'
-                }}
-              </p>
-              <p v-if="!card.result.cost.models.length" class="eval-hint">
-                모델별 내역이 없습니다.
-              </p>
-            </template>
-            <template v-else>
-              <p class="eval-hint">비용 정보 없음</p>
-              <p v-if="legacyTokens(card.result)" class="eval-hint">
-                {{ legacyTokens(card.result) }}
-              </p>
-            </template>
-            <h4>지표</h4>
-            <dl class="eval-metrics">
-              <div v-for="[label, value] in metricRows(card.result)" :key="label">
-                <dt>{{ label }}</dt>
-                <dd>{{ value }}</dd>
+                  <p v-if="!card.result.cost.models.length" class="eval-hint">
+                    모델별 내역이 없습니다.
+                  </p>
+                </template>
+                <template v-else>
+                  <p class="eval-hint">비용 정보 없음</p>
+                  <p v-if="legacyTokens(card.result)" class="eval-hint">
+                    {{ legacyTokens(card.result) }}
+                  </p>
+                </template>
               </div>
-            </dl>
-            <template v-if="card.result.faq">
-              <h4>FAQ 지표</h4>
-              <dl class="eval-metrics">
-                <div v-for="[label, value] in faqRows(card.result.faq)" :key="label">
-                  <dt>{{ label }}</dt>
-                  <dd>{{ value }}</dd>
-                </div>
-              </dl>
-            </template>
+              <div class="eval-card__group">
+                <h4>지표</h4>
+                <dl class="eval-metrics">
+                  <div v-for="[label, value] in metricRows(card.result)" :key="label">
+                    <dt>{{ label }}</dt>
+                    <dd>{{ value }}</dd>
+                  </div>
+                </dl>
+              </div>
+              <div v-if="card.result.faq" class="eval-card__group">
+                <h4>FAQ 지표</h4>
+                <dl class="eval-metrics">
+                  <div v-for="[label, value] in faqRows(card.result.faq)" :key="label">
+                    <dt>{{ label }}</dt>
+                    <dd>{{ value }}</dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
             <!-- 다른 이력을 열면 다시 접히도록 key를 준다. -->
             <details
               v-if="card.result.sources.length"
@@ -467,6 +475,7 @@ const statusClass = (status: EvaluationStatus) => `admin-status--${status.toLowe
   }
 }
 .eval-result__body {
+  container-type: inline-size;
   flex: 1;
   min-block-size: 0;
   overflow: auto;
@@ -516,8 +525,10 @@ dt {
 .eval-card {
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
-  padding: var(--space-6);
   background: var(--surface);
+}
+.eval-question {
+  padding: var(--space-6);
 }
 .eval-question__content {
   white-space: pre-wrap;
@@ -584,21 +595,49 @@ dt {
 }
 .eval-cards {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   margin-block-start: var(--space-4);
 }
+@container (min-width: 680px) {
+  .eval-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+// 머리글, 답변, 수치, 출처의 시작선을 두 카드가 함께 쓴다.
 .eval-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+  display: grid;
+  grid-row: span 4;
+  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 0;
   min-inline-size: 0;
   header {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
+    padding: var(--space-6) var(--space-6) var(--space-4);
   }
+}
+.eval-card__reply,
+.eval-card__group {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+}
+.eval-card__reply {
+  padding: 0 var(--space-6) var(--space-6);
+}
+.eval-card__figures {
+  border-block: 1px solid var(--border);
+  padding: var(--space-6);
+  background: var(--background);
+}
+.eval-card__group + .eval-card__group {
+  margin-block-start: var(--space-4);
+  border-block-start: 1px solid var(--border);
+  padding-block-start: var(--space-4);
 }
 .eval-card__answer {
   white-space: pre-wrap;
@@ -612,9 +651,7 @@ dt {
   color: var(--danger);
 }
 .eval-card__sources {
-  // 카드 높이가 달라도 맨 아래에 붙인다.
-  margin-block-start: auto;
-  border-block-start: 1px solid var(--border);
+  padding: var(--space-2) var(--space-6);
   summary {
     display: flex;
     align-items: center;
@@ -715,9 +752,6 @@ dt {
   }
   .eval-result__body {
     padding: var(--space-4);
-  }
-  .eval-cards {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (prefers-reduced-motion: reduce) {

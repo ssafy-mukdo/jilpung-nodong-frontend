@@ -107,6 +107,7 @@ const historyButtons = (page: Page) => historyTable(page).getByRole('button')
 const costBadges = (page: Page) => historyTable(page).locator('.admin-status')
 const sourcesToggle = (scope: Locator) => scope.locator('summary')
 const sourceList = (scope: Locator) => scope.locator('.eval-sources')
+const sourcesBlock = (scope: Locator) => scope.locator('.eval-card__sources')
 const value = (scope: Locator, term: string) =>
   scope
     .locator('dt', { hasText: new RegExp(`^${term.replace(/[()]/g, '\\$&')}$`) })
@@ -910,6 +911,64 @@ test('다른 이력을 열면 출처는 다시 접힌다', async ({ page }) => {
   await expect(resultPanel(page)).toContainText(a01Detail.content)
   await expect(sourceList(card(page, OPTIMIZED))).toBeHidden()
 })
+
+// 칠해진 배경이 없으면 뒤에 보이는 조상의 색이다.
+const paintedColor = (target: Locator) =>
+  target.evaluate((element) => {
+    let node: Element | null = element
+    while (node && getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)') {
+      node = node.parentElement
+    }
+    return node ? getComputedStyle(node).backgroundColor : ''
+  })
+const longAnswer = Array(20).fill(faqDetail.baseline.answer).join('\n')
+
+for (const [name, detail] of [
+  ['답변 길이가 달라도', { ...faqDetail, baseline: { ...faqDetail.baseline, answer: longAnswer } }],
+  [
+    '한쪽이 실패해도',
+    { ...partialDetail, baseline: { ...faqDetail.baseline, answer: longAnswer } },
+  ],
+] as const) {
+  test(`${name} 두 카드의 수치 영역은 다른 배경으로 같은 높이에서 시작한다`, async ({ page }) => {
+    await mockApi(page, { handlers: { [DETAIL]: reply(detail) } })
+    await open(page)
+    await historyButtons(page).first().click()
+    const starts: number[][] = []
+    for (const side of [BASELINE, OPTIMIZED]) {
+      const scope = card(page, side)
+      await expect(scope.locator(':scope > *')).toHaveCount(4)
+      const figures = scope.locator('.eval-card__figures')
+      expect(await paintedColor(figures)).not.toBe(
+        await paintedColor(scope.locator('.eval-card__reply')),
+      )
+      // 카드 테두리 안쪽 끝까지 칠하고 위아래에 선을 둔다.
+      await expect(figures).toHaveCSS('border-block-start-width', '1px')
+      await expect(figures).toHaveCSS('border-block-end-width', '1px')
+      // 패널이 밀려 들어오는 중의 좌표에는 부동소수 오차가 있다.
+      const outer = (await scope.boundingBox())!.width
+      expect((await figures.boundingBox())!.width).toBeCloseTo(outer - 2, 1)
+      starts.push([(await figures.boundingBox())!.y, (await sourcesBlock(scope).boundingBox())!.y])
+    }
+    expect(starts[0]).toEqual(starts[1])
+  })
+}
+
+for (const [width, columns] of [
+  [720, 2],
+  [700, 1],
+] as const) {
+  test(`${width}px 폭의 패널에서 두 카드는 ${columns}열이다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 })
+    await mockApi(page)
+    await open(page)
+    await historyButtons(page).first().click()
+    const baseline = (await card(page, BASELINE).boundingBox())!
+    const optimized = (await card(page, OPTIMIZED).boundingBox())!
+    if (columns === 2) expect(optimized.y).toBe(baseline.y)
+    else expect(optimized.y).toBeGreaterThan(baseline.y + baseline.height)
+  })
+}
 
 test('이력 상세를 받는 동안 닫으면 늦은 응답이 패널을 다시 열지 않는다', async ({ page }) => {
   let pending: Route | undefined
