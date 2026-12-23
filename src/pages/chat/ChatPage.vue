@@ -13,6 +13,7 @@ import { useChatRoomStore } from '@/stores/chatRoomStore'
 import { CHAT_ROOM_TITLE_MAX_LENGTH } from '@/types/chatRoom'
 import ChatSidebar from './components/ChatSidebar.vue'
 import ChatConversation from './components/ChatConversation.vue'
+import { useSidebarWidth } from './composables/useSidebarWidth'
 
 const auth = useAuthStore()
 const chat = useChatRoomStore()
@@ -66,6 +67,15 @@ function retryDetail() {
   )
 }
 const logoutPending = ref(false)
+const {
+  width: sidebarWidth,
+  minWidth: sidebarMinWidth,
+  maxWidth: sidebarMaxWidth,
+  startDrag,
+  moveDrag,
+  endDrag,
+  resizeByKey,
+} = useSidebarWidth()
 
 type RoomAction = 'rename' | 'delete'
 type DialogAction = { kind: 'rename' | 'delete'; roomId: number; roomTitle: string }
@@ -267,7 +277,11 @@ async function handleLogout() {
 </script>
 
 <template>
-  <div class="chat" :class="{ 'chat--list': listShown }">
+  <div
+    class="chat"
+    :class="{ 'chat--list': listShown }"
+    :style="{ '--sidebar-width': `${sidebarWidth}px` }"
+  >
     <ChatSidebar
       ref="sidebar"
       class="chat__sidebar"
@@ -277,6 +291,21 @@ async function handleLogout() {
       @create="startConversation"
       @logout="handleLogout"
       @select="showSelectedRoom"
+    />
+
+    <div
+      class="chat__resizer"
+      role="separator"
+      tabindex="0"
+      aria-orientation="vertical"
+      aria-label="상담 목록 너비 조절"
+      :aria-valuenow="sidebarWidth"
+      :aria-valuemin="sidebarMinWidth"
+      :aria-valuemax="sidebarMaxWidth"
+      @pointerdown="startDrag"
+      @pointermove="moveDrag"
+      @lostpointercapture="endDrag"
+      @keydown="resizeByKey"
     />
 
     <main class="chat__main" aria-labelledby="chat-heading">
@@ -390,10 +419,44 @@ async function handleLogout() {
 
 <style scoped lang="scss">
 .chat {
+  position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   block-size: 100dvh;
   background: var(--background);
+}
+
+// 그리드 칸을 차지하지 않게 띄운다. 목록 스크롤바를 가리지 않도록 대화 쪽에 더 넓게 둔다.
+.chat__resizer {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  inset-inline-start: calc(var(--sidebar-width) - 2px);
+  inline-size: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 1px;
+    inline-size: 2px;
+    transition: background-color var(--motion-fast) var(--motion-ease);
+  }
+
+  &:hover::after,
+  &:active::after,
+  &:focus-visible::after {
+    background: var(--brand-blue);
+  }
+
+  // 전역 outline은 화면 위아래에서 잘려 선으로 대신한다. 투명 outline은 강제 색상 모드에서 보인다.
+  &:focus-visible {
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+  }
 }
 
 .chat__main {
@@ -559,6 +622,7 @@ async function handleLogout() {
   }
 
   .chat__sidebar,
+  .chat__resizer,
   .chat--list .chat__main {
     display: none;
   }
