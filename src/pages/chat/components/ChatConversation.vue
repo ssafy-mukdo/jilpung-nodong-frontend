@@ -19,6 +19,10 @@ const stream = useChatStream(
     writeDraft(0, '')
     emit('created', id)
   },
+  (id) => {
+    writeDraft(id, '')
+    draft.value = ''
+  },
 )
 const {
   history,
@@ -121,10 +125,10 @@ watch(
 )
 async function send() {
   if (!canSend.value || composing.value) return
-  const content = draft.value
   following.value = true
-  const submitted = await stream.submit(content)
-  if (submitted && draft.value === content) draft.value = ''
+  const submitted = await stream.submit(draft.value)
+  // 저장되지 않고 거절된 질문만 되돌린다. 방을 옮겨 중단됐으면 되돌릴 질문이 비어 있다.
+  if (!submitted && !needsRecovery.value) restoreQuestion()
 }
 function onKeydown(event: globalThis.KeyboardEvent) {
   if (
@@ -321,6 +325,7 @@ function toggleSources(id: number) {
           v-model="draft"
           maxlength="2000"
           :readonly="sending || needsRecovery"
+          :aria-disabled="sending"
           @keydown="onKeydown"
           @compositionstart="composing = true"
           @compositionend="composing = false"
@@ -497,11 +502,19 @@ function toggleSources(id: number) {
   background: var(--surface);
   border: 1px solid var(--outline);
   border-radius: var(--radius-panel);
-  transition: border-color var(--motion-fast) var(--motion-ease);
+  transition:
+    border-color var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease);
   // 상담 검색 바와 같은 포커스 표시다. 투명 외곽선은 고대비 모드에서만 보인다.
   &:has(textarea:focus-visible) {
     border-color: var(--text-secondary);
     outline: 2px solid transparent;
+  }
+  // disabled로 막으면 초점이 풀려 답변 뒤에 이어 쓰지 못하므로 읽기 전용으로 잠그고 모양만 맞춘다.
+  &:has(textarea[aria-disabled='true']) {
+    border-color: var(--border);
+    background-color: var(--background);
+    cursor: not-allowed;
   }
 }
 .conversation textarea {
@@ -521,6 +534,9 @@ function toggleSources(id: number) {
   background: transparent;
   line-height: 1.5;
   overflow-wrap: anywhere;
+  &[aria-disabled='true'] {
+    cursor: not-allowed;
+  }
 }
 // 자동으로 늘어나지 않는 브라우저에서는 두 줄을 보여주고 직접 늘리게 한다.
 @supports not (field-sizing: content) {

@@ -5,6 +5,7 @@ import { ref } from 'vue'
 import ChatConversation from './ChatConversation.vue'
 import { clearDrafts, writeSubmission } from '@/stores/chatDrafts'
 import { useAuthStore } from '@/stores/authStore'
+import { useChatRoomStore } from '@/stores/chatRoomStore'
 import { streamChatMessage } from '@/api/chatStreamApi'
 
 vi.mock('@/api/chatStreamApi', () => ({ streamChatMessage: vi.fn() }))
@@ -18,7 +19,7 @@ function setup() {
     attachTo: document.body,
     global: { plugins: [pinia], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
   })
-  return { wrapper, auth: useAuthStore(pinia) }
+  return { wrapper, auth: useAuthStore(pinia), rooms: useChatRoomStore(pinia) }
 }
 const message = (id: number, role: 'USER' | 'ASSISTANT') => ({
   messageId: id,
@@ -47,6 +48,10 @@ function history() {
     loadMessages: vi.fn(),
     upsertMessages: vi.fn(),
   }
+}
+function locked(field: globalThis.HTMLTextAreaElement) {
+  expect(field.getAttribute('aria-disabled')).toBe(String(field.readOnly))
+  return field.readOnly
 }
 beforeEach(() => {
   clearDrafts()
@@ -138,6 +143,101 @@ describe('대화 상세', () => {
     expect(streamChatMessage).toHaveBeenCalledTimes(1)
     expect(field.attributes('readonly')).toBeDefined()
     expect(wrapper.text()).toContain('답변을 준비하고 있습니다')
+    wrapper.unmount()
+  })
+
+  it('질문을 보내면 입력란을 비우고 답변이 끝날 때까지 잠근다', async () => {
+    let finish!: () => void
+    vi.mocked(streamChatMessage).mockImplementation(
+      () => new Promise((resolve) => (finish = resolve as () => void)),
+    )
+    const { wrapper, auth, rooms } = setup()
+    rooms.loadRooms = vi.fn()
+    auth.member = { memberId: 1 } as never
+    await flushPromises()
+    const field = wrapper.get('textarea')
+    await field.setValue('상담 질문')
+    await wrapper.get('[aria-label="질문 전송"]').trigger('click')
+    expect(field.element.value).toBe('')
+    expect(locked(field.element)).toBe(true)
+    expect(wrapper.text()).toContain('상담 질문')
+    finish()
+    await flushPromises()
+    expect(field.element.value).toBe('')
+    expect(locked(field.element)).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('저장되지 않고 거절된 질문은 입력란에 되돌린다', async () => {
+    vi.mocked(streamChatMessage).mockRejectedValue({ status: 503, accepted: false })
+    const { wrapper, auth } = setup()
+    auth.member = { memberId: 1 } as never
+    await flushPromises()
+    const field = wrapper.get('textarea')
+    await field.setValue('상담 질문')
+    await wrapper.get('[aria-label="질문 전송"]').trigger('click')
+    await flushPromises()
+    expect(field.element.value).toBe('상담 질문')
+    expect(locked(field.element)).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('답변을 받다가 방을 옮기면 보낸 질문을 어느 방의 입력란에도 남기지 않는다', async () => {
+    vi.mocked(streamChatMessage).mockImplementation(
+      (_id, _content, options) =>
+        new Promise((_resolve, reject) =>
+          options.signal!.addEventListener('abort', () => reject(new Error('aborted'))),
+        ),
+    )
+    const { wrapper, auth } = setup()
+    auth.member = { memberId: 1 } as never
+    await flushPromises()
+    const field = wrapper.get('textarea')
+    await field.setValue('상담 질문')
+    await wrapper.get('[aria-label="질문 전송"]').trigger('click')
+    await wrapper.setProps({ roomId: 2 })
+    await flushPromises()
+    expect(field.element.value).toBe('')
+    expect(locked(field.element)).toBe(false)
+    await wrapper.setProps({ roomId: 1 })
+    await flushPromises()
+    expect(field.element.value).toBe('')
+    wrapper.unmount()
+  })
+
+  it('주소가 늦게 바뀌어도 새 상담에서 보낸 질문이 입력란에 다시 나타나지 않는다', async () => {
+    vi.mocked(streamChatMessage).mockImplementation(() => new Promise(() => {}))
+    const { wrapper, auth, rooms } = setup()
+    auth.member = { memberId: 1 } as never
+    rooms.createRoom = vi.fn().mockResolvedValue({ roomId: 100 })
+    await wrapper.setProps({ roomId: undefined })
+    await flushPromises()
+    const field = wrapper.get('textarea')
+    await field.setValue('첫 질문')
+    await wrapper.get('[aria-label="질문 전송"]').trigger('click')
+    await flushPromises()
+    expect(streamChatMessage).toHaveBeenCalledTimes(1)
+    expect(field.element.value).toBe('')
+    await wrapper.setProps({ roomId: 100 })
+    expect(field.element.value).toBe('')
+    wrapper.unmount()
+  })
+
+  it('방이 만들어지기 전에 다른 상담으로 가도 새 상담에 쓴 질문은 남는다', async () => {
+    const { wrapper, auth, rooms } = setup()
+    auth.member = { memberId: 1 } as never
+    rooms.createRoom = vi.fn(() => new Promise<never>(() => {}))
+    await wrapper.setProps({ roomId: undefined })
+    await flushPromises()
+    const field = wrapper.get('textarea')
+    await field.setValue('첫 질문')
+    await wrapper.get('[aria-label="질문 전송"]').trigger('click')
+    expect(rooms.createRoom).toHaveBeenCalledTimes(1)
+    expect(locked(field.element)).toBe(true)
+    await wrapper.setProps({ roomId: 2 })
+    expect(field.element.value).toBe('')
+    await wrapper.setProps({ roomId: undefined })
+    expect(field.element.value).toBe('첫 질문')
     wrapper.unmount()
   })
 
