@@ -504,10 +504,6 @@ function retry(title: globalThis.HTMLElement | null) {
             ><span v-else>마지막 요청입니다.</span>
           </div>
         </template>
-        <p class="admin-hint admin-requests__note">
-          미집계는 값을 보고받지 못한 항목입니다. 검색 안 함과 판정 안 함은 FAQ 검색과 판정을 거치지
-          않은 요청에 표시됩니다. 질문과 답변 원문, 회원과 상담방 정보는 제공하지 않습니다.
-        </p>
       </section>
     </main>
   </div>
@@ -980,9 +976,6 @@ select {
     --control-height: 44px;
     min-inline-size: 140px;
   }
-}
-.admin-requests__note {
-  padding-block-start: 12px;
 }
 .admin-feedback {
   display: grid;

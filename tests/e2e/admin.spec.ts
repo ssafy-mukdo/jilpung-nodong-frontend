@@ -355,7 +355,6 @@ test('모델 호출 내역은 호출 순서를 붙이고 값이 없으면 호출
       '호출 없음',
     )
   await expect(await modelUsage(runningRow)).toHaveText('진행 중')
-  await expect(page.getByText('미집계는 값을 보고받지 못한 항목입니다.')).toBeVisible()
 })
 
 test('요약 API가 403이면 권한 없음 화면으로 이동한다', async ({ page }) => {
