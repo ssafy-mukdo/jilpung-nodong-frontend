@@ -181,6 +181,33 @@ test('요청 내역은 요약과 떨어진 패널이고 표가 안쪽 폭을 채
   expect(box.y - (summary.y + summary.height)).toBeGreaterThanOrEqual(40)
 })
 
+test('더 보기는 표에 붙은 마지막 줄이고 화살표가 펼침 아이콘과 같은 선에 있다', async ({
+  page,
+}) => {
+  await mockSession(page)
+  await page.goto('/admin')
+  await expect(details(page)).toHaveCount(3)
+  const footer = page.locator('.admin-requests__footer')
+  const more = page.getByRole('button', { name: '더 보기' })
+  await expect(more.locator('svg')).toBeVisible()
+  await expect(footer).toHaveCSS('background-color', 'rgb(227, 237, 244)')
+  const table = (await page.locator('.admin-table-scroll').boundingBox())!
+  const box = (await footer.boundingBox())!
+  expect(Math.abs(box.y - (table.y + table.height))).toBeLessThanOrEqual(1)
+  expect(Math.abs(box.width - table.width)).toBeLessThanOrEqual(1)
+  const rightEdge = async (target: typeof footer) => {
+    const { x, width } = (await target.boundingBox())!
+    return x + width
+  }
+  const expandIcon = details(page).first().locator('svg')
+  const line = await rightEdge(expandIcon)
+  expect(Math.abs((await rightEdge(more.locator('svg'))) - line)).toBeLessThanOrEqual(1)
+  await more.click()
+  const last = page.getByText('마지막 요청입니다.')
+  await expect(last).toBeVisible()
+  expect(Math.abs((await rightEdge(last)) - (await rightEdge(expandIcon)))).toBeLessThanOrEqual(1)
+})
+
 test('기간 오류를 표시하고 기간 변경 후 목록을 처음부터 조회한다', async ({ page }) => {
   const requests = await mockSession(page)
   await page.goto('/admin')

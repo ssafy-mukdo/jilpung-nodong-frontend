@@ -498,7 +498,7 @@ function retry(title: globalThis.HTMLElement | null) {
               variant="secondary"
               :loading="loadingMore"
               @click="loadMoreRows"
-              >더 보기</BaseButton
+              >더 보기<ChevronDown :size="18" aria-hidden="true" /></BaseButton
             ><span v-else>마지막 요청입니다.</span>
           </div>
         </template>
@@ -1002,12 +1002,22 @@ input {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 16px var(--inset);
+  min-block-size: 56px;
+  // 14px는 버튼 테두리 1px와 안쪽 여백 13px이다. 버튼 아이콘과 끝 문구를 펼침 아이콘 선에 맞춘다.
+  padding-inline: var(--inset) calc(var(--inset) - 14px);
+  border-block-start: 1px solid var(--border);
+  background: var(--sidebar);
   color: var(--text-secondary);
   font-size: var(--type-caption);
+  > span:last-child {
+    margin-inline-end: 14px;
+  }
   .base-button {
     --control-height: 44px;
-    min-inline-size: 140px;
+    --button-background: transparent;
+    --button-border: transparent;
+    --button-hover-background: var(--selected);
+    padding-inline: 13px;
   }
 }
 .admin-feedback {
@@ -1161,8 +1171,9 @@ input {
   .admin-requests {
     --inset: 16px;
   }
-  // 오른쪽 여백이 3px이라 기본 offset이면 초점 테두리가 잘린다.
-  .admin-expand:focus-visible {
+  // 오른쪽 여백이 2~3px이라 기본 offset이면 초점 테두리가 잘린다.
+  .admin-expand:focus-visible,
+  .admin-requests__footer .base-button:focus-visible {
     outline-offset: 0;
   }
   .admin-filters {
