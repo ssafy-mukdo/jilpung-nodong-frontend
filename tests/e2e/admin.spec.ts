@@ -122,6 +122,18 @@ test('선택 상자는 화살표를 직접 그리고 글자와 겹치지 않게 
   await expectArrow('#eval-room')
 })
 
+test('요청은 시각으로 구분하고 요청 ID는 펼친 상세에서만 보여준다', async ({ page }) => {
+  await mockSession(page)
+  await page.goto('/admin')
+  await expect(page.getByRole('columnheader', { name: '요청 시각', exact: true })).toBeVisible()
+  await expect(page.locator('.admin-table tbody th').first()).toHaveText('12. 21. 11:59:00')
+  await expect(page.getByText(llmRow.requestId)).toHaveCount(0)
+  const first = details(page).first()
+  await expect(first).toHaveAttribute('aria-label', '요청 12. 21. 11:59:00 상세 보기')
+  await first.click()
+  await expect(field(page, '.admin-detail', /^요청 ID/)).toHaveText(llmRow.requestId)
+})
+
 test('더보기 뒤 상태와 응답 유형을 바꾸면 목록과 커서를 초기화한다', async ({ page }) => {
   const requests = await mockSession(page)
   await page.goto('/admin')
@@ -324,7 +336,7 @@ test('끝난 요청의 빈 값은 검색과 모델 호출 여부에 맞는 문�
     data: kind === 'summary' ? summary : { ...onePage, content },
   }))
   await page.goto('/admin')
-  for (const [row, expected] of [
+  const cases = [
     [undeterminedRow, [[/^FAQ 유사도$/, '값 없음']]],
     [
       unjudgedRow,
@@ -342,8 +354,10 @@ test('끝난 요청의 빈 값은 검색과 모델 호출 여부에 맞는 문�
         [/^모델 호출 내역$/, '미집계'],
       ],
     ],
-  ] as const) {
-    await page.getByRole('button', { name: `요청 ${row.requestId} 상세 보기` }).click()
+  ] as const
+  // 시각이 같은 행이 있어 버튼은 행 순서로 고른다.
+  for (const [index, [row, expected]] of cases.entries()) {
+    await details(page).nth(index).click()
     for (const [term, text] of expected)
       await expect(field(page, `#request-${row.requestId} .admin-detail`, term)).toHaveText(text)
   }
@@ -356,9 +370,13 @@ test('모델 호출 내역은 호출 순서를 붙이고 값이 없으면 호출
   await page.goto('/admin')
   await page.getByRole('button', { name: '더 보기', exact: true }).click()
   await expect(details(page)).toHaveCount(5)
-  const modelUsage = async ({ requestId }: { requestId: string }) => {
-    await page.getByRole('button', { name: `요청 ${requestId} 상세 보기` }).click()
-    return field(page, `#request-${requestId} .admin-detail`, /^모델 호출 내역$/)
+  // 화면에 나열되는 순서다. 버튼 이름은 시각이라 행 순서로 고른다.
+  const rows = [llmRow, faqRow, runningRow, failedRow, twoCallRow]
+  const modelUsage = async (row: { requestId: string }) => {
+    await details(page)
+      .nth(rows.findIndex((item) => item.requestId === row.requestId))
+      .click()
+    return field(page, `#request-${row.requestId} .admin-detail`, /^모델 호출 내역$/)
   }
   const calls = async (row: { requestId: string }) =>
     (await modelUsage(row)).locator('.admin-model-call')

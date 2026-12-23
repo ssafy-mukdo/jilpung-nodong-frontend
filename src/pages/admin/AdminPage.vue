@@ -317,7 +317,7 @@ function retry(title: globalThis.HTMLElement | null) {
                 </caption>
                 <thead>
                   <tr>
-                    <th scope="col">요청 ID / 생성 시각</th>
+                    <th scope="col">요청 시각</th>
                     <th scope="col">상태</th>
                     <th scope="col">응답</th>
                     <th scope="col">지연</th>
@@ -330,10 +330,7 @@ function retry(title: globalThis.HTMLElement | null) {
                       :class="{ 'admin-table__expanded': expanded.has(String(request.requestId)) }"
                     >
                       <th scope="row">
-                        <span class="admin-table__id">{{ request.requestId }}</span><time
-                          :datetime="request.createdAt"
-                          >{{ date(request.createdAt) }}</time
-                        >
+                        <time :datetime="request.createdAt">{{ date(request.createdAt) }}</time>
                       </th>
                       <td>
                         <span
@@ -348,7 +345,7 @@ function retry(title: globalThis.HTMLElement | null) {
                         <button
                           class="admin-expand"
                           type="button"
-                          :aria-label="`요청 ${request.requestId} 상세 보기`"
+                          :aria-label="`요청 ${date(request.createdAt)} 상세 보기`"
                           :aria-expanded="expanded.has(String(request.requestId))"
                           :aria-controls="
                             expanded.has(String(request.requestId))
@@ -467,6 +464,10 @@ function retry(title: globalThis.HTMLElement | null) {
                                   : '호출 없음'
                               }}</span>
                             </dd>
+                          </div>
+                          <div class="admin-detail__id">
+                            <dt>요청 ID <span>서버 로그 대조용</span></dt>
+                            <dd>{{ request.requestId }}</dd>
                           </div>
                         </dl>
                       </td>
@@ -858,14 +859,11 @@ input {
     border-block-start: 1px solid var(--border);
   }
   tbody th {
-    min-inline-size: 200px;
+    min-inline-size: 150px;
     font-weight: 500;
   }
   time {
-    display: block;
-    margin-block-start: 3px;
-    color: var(--text-secondary);
-    font-size: var(--type-caption);
+    white-space: nowrap;
   }
   td {
     white-space: nowrap;
@@ -881,11 +879,6 @@ input {
   .admin-table__detail td {
     padding: 20px 24px 24px;
   }
-}
-.admin-table__id {
-  display: block;
-  overflow-wrap: anywhere;
-  max-inline-size: 34ch;
 }
 .admin-status {
   display: inline-block;
@@ -940,8 +933,21 @@ input {
     margin-block-start: 4px;
     font-weight: 550;
   }
-  .admin-detail__model {
+  .admin-detail__model,
+  .admin-detail__id {
     flex-basis: 100%;
+  }
+  .admin-detail__id {
+    dt span {
+      margin-inline-start: 8px;
+      color: var(--text-muted);
+      font-size: 0.75rem;
+    }
+    dd {
+      overflow-wrap: anywhere;
+      // 한 번 눌러 전체를 선택해 로그 검색에 붙여 넣는다.
+      user-select: all;
+    }
   }
   .admin-model-call {
     overflow-wrap: anywhere;

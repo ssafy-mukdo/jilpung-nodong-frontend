@@ -489,7 +489,9 @@ test.describe('관리자 화면', () => {
         '상태',
         '응답 유형',
         '요청 내역 표, 가로로 스크롤할 수 있습니다',
-        ...[llmRow, faqRow, runningRow].map((row) => `요청 ${row.requestId} 상세 보기`),
+        ...['12. 21. 11:59:00', '12. 20. 18:00:00', '12. 20. 17:00:00'].map(
+          (time) => `요청 ${time} 상세 보기`,
+        ),
         '더 보기',
       ]
       expect(order.filter((name) => key.includes(name))).toEqual(key)
