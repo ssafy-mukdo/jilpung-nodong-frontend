@@ -30,9 +30,14 @@ const {
   needsRecovery,
   preservedQuestion,
 } = stream
-const { isLoading, isLoadingMore, hasLoaded, hasMore, error, errorStatus } = history
+const { isLoading, isLoadingMore, hasLoaded, hasMore, error, errorStatus, failedAppend } = history
 const sourceLabels: Record<string, string> = { FAQ: '상담 문답', RULING: '질의회시' }
 const showMessages = computed(() => hasLoaded.value || !props.roomId || messages.value.length > 0)
+const roomUnavailable = computed(() => errorStatus.value === 403 || errorStatus.value === 404)
+// 다시 받기에 실패한 것은 입력창 위에서 안내하므로 대화 위에 겹쳐 띄우지 않는다.
+const errorAbove = computed(() =>
+  needsRecovery.value && !failedAppend.value && !roomUnavailable.value ? null : error.value,
+)
 const viewport = useTemplateRef<globalThis.HTMLElement>('viewport')
 const composer = useTemplateRef<globalThis.HTMLTextAreaElement>('composer')
 const keepFocus = useKeepFocus()
@@ -192,7 +197,7 @@ function toggleSources(id: number) {
       <div v-else-if="!showMessages && error" class="conversation__state">
         <h2 role="alert">{{ error }}</h2>
         <BaseButton
-          v-if="errorStatus !== 403 && errorStatus !== 404"
+          v-if="!roomUnavailable"
           variant="secondary"
           @click="pressHistoryButton(history.retry)"
           >다시 시도</BaseButton
@@ -200,19 +205,21 @@ function toggleSources(id: number) {
         <RouterLink :to="{ name: 'chat' }">상담 목록으로</RouterLink>
       </div>
       <template v-else-if="showMessages">
-        <div v-if="hasMore || error" class="conversation__older">
-          <p v-if="error" role="alert">{{ error }}</p>
-          <RouterLink v-if="errorStatus === 403 || errorStatus === 404" :to="{ name: 'chat' }"
-            >상담 목록으로</RouterLink
-          >
+        <div v-if="hasMore || errorAbove" class="conversation__older">
+          <p v-if="errorAbove" role="alert">{{ errorAbove }}</p>
+          <RouterLink v-if="roomUnavailable" :to="{ name: 'chat' }">상담 목록으로</RouterLink>
           <BaseButton
             v-else
             variant="secondary"
             :loading="isLoadingMore"
             :disabled="sending && !hasLoaded"
-            @click="pressHistoryButton(() => loadOlder(Boolean(error)))"
+            @click="pressHistoryButton(() => loadOlder(Boolean(errorAbove)))"
             >{{
-              error ? (hasLoaded ? '이전 메시지 다시 시도' : '다시 시도') : '이전 메시지 불러오기'
+              errorAbove
+                ? hasLoaded
+                  ? '이전 메시지 다시 시도'
+                  : '다시 시도'
+                : '이전 메시지 불러오기'
             }}</BaseButton
           >
         </div>

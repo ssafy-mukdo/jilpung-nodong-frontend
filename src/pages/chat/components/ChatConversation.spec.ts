@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import ChatConversation from './ChatConversation.vue'
-import { clearDrafts } from '@/stores/chatDrafts'
+import { clearDrafts, writeSubmission } from '@/stores/chatDrafts'
 import { useAuthStore } from '@/stores/authStore'
 import { streamChatMessage } from '@/api/chatStreamApi'
 
@@ -41,6 +41,7 @@ function history() {
     hasMore: ref(true),
     error: ref<string | null>(null),
     errorStatus: ref<number | null>(null),
+    failedAppend: ref(false),
     retry: vi.fn(),
     loadMore: vi.fn(),
     loadMessages: vi.fn(),
@@ -188,6 +189,27 @@ describe('대화 상세', () => {
     expect(wrapper.find('.conversation__skeleton').exists()).toBe(false)
     expect(wrapper.get('article').element).toBe(first)
     expect(wrapper.get('[aria-label="대화 내역"]').attributes('aria-busy')).toBe('true')
+    wrapper.unmount()
+  })
+
+  it('다시 받기에 실패하면 대화 위에는 오류를 띄우지 않고 이전 메시지는 계속 불러온다', async () => {
+    writeSubmission(1, '확인하지 못한 질문')
+    const current = state.current as ReturnType<typeof history>
+    current.error.value = '대화를 불러오지 못했습니다.'
+    const { wrapper } = setup()
+    const region = wrapper.get('[aria-label="대화 내역"]')
+    expect(region.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('.conversation__recovery').text()).toContain('대화 내역 다시 확인')
+    const older = region.get('.conversation__older button')
+    expect(older.text()).toBe('이전 메시지 불러오기')
+    await older.trigger('click')
+    expect(current.loadMore).toHaveBeenCalledOnce()
+    expect(current.retry).not.toHaveBeenCalled()
+
+    current.failedAppend.value = true
+    await flushPromises()
+    expect(region.get('[role="alert"]').text()).toBe('대화를 불러오지 못했습니다.')
+    expect(older.text()).toBe('이전 메시지 다시 시도')
     wrapper.unmount()
   })
 

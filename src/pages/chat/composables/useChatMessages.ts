@@ -24,7 +24,7 @@ export function useChatMessages(roomId: MaybeRefOrGetter<number | undefined>) {
   let controller = new AbortController()
   let cursor: string | undefined
   let pending: Promise<boolean> | undefined
-  let failedAppend = false
+  const failedAppend = ref(false)
 
   function cancel() {
     controller.abort()
@@ -67,7 +67,7 @@ export function useChatMessages(roomId: MaybeRefOrGetter<number | undefined>) {
       })
       .catch((failure: unknown) => {
         if (signal.aborted || isCancel(failure)) return false
-        failedAppend = append
+        failedAppend.value = append
         error.value = '대화를 불러오지 못했습니다. 다시 시도해 주세요.'
         errorStatus.value = isAxiosError(failure) ? (failure.response?.status ?? null) : null
         return false
@@ -96,7 +96,7 @@ export function useChatMessages(roomId: MaybeRefOrGetter<number | undefined>) {
       hasMore.value = false
       error.value = null
       errorStatus.value = null
-      failedAppend = false
+      failedAppend.value = false
       void load(false)
     },
     { immediate: true, flush: 'sync' },
@@ -111,10 +111,11 @@ export function useChatMessages(roomId: MaybeRefOrGetter<number | undefined>) {
     hasMore,
     error,
     errorStatus,
+    failedAppend,
     loadMessages: () => load(false),
     refreshMessages,
     loadMore: () => load(true),
-    retry: () => load(failedAppend),
+    retry: () => load(failedAppend.value),
     upsertMessages,
     cancel,
   }

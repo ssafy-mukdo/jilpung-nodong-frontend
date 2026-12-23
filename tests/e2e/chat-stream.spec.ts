@@ -525,15 +525,25 @@ test('다른 상담에 다녀온 뒤 대화 내역을 다시 받아도 최신 �
     await expect.poll(toBottom).toBeLessThan(3)
 
     const recheck = page.getByRole('button', { name: '대화 내역 다시 확인' })
-    await page.route(
-      '**/api/v1/chat-rooms/1/messages*',
-      (route) => route.fulfill({ status: 500, json: { success: false, message: '실패' } }),
-      { times: 1 },
-    )
-    await recheck.click()
-    await expect(page.getByText('대화를 불러오지 못했습니다. 다시 시도해 주세요.')).toBeVisible()
-    await expect(page.getByRole('article')).toHaveCount(13)
-    await expect.poll(toBottom).toBeLessThan(3)
+    const loadError = history.getByRole('alert')
+    // The composer already reports a failed recheck; only a missing room adds a way out above.
+    for (const status of [500, 404]) {
+      await page.route(
+        '**/api/v1/chat-rooms/1/messages*',
+        (route) => route.fulfill({ status, json: { success: false, message: '실패' } }),
+        { times: 1 },
+      )
+      const failed = page.waitForResponse((response) => response.status() === status)
+      await recheck.click()
+      await failed
+      await expect(history).toHaveAttribute('aria-busy', 'false')
+      await expect(loadError).toHaveCount(status === 404 ? 1 : 0)
+      await expect(history.getByRole('link', { name: '상담 목록으로' })).toHaveCount(
+        status === 404 ? 1 : 0,
+      )
+      await expect(page.getByRole('article')).toHaveCount(13)
+      await expect.poll(toBottom).toBeLessThan(3)
+    }
 
     await recheck.click()
     await expect(recheck).toHaveCount(0)
@@ -544,28 +554,34 @@ test('다른 상담에 다녀온 뒤 대화 내역을 다시 받아도 최신 �
   }
 })
 
-test('답변 오류 뒤 대화 내역을 다시 받아도 위쪽을 읽던 위치를 유지한다', async ({ page }) => {
-  const mock = await mockStream(page, 'tool', true)
-  try {
-    await slowHistory(page)
-    await page.goto('/chat/1')
-    await expect(page.getByRole('article')).toHaveCount(12)
-    await page.evaluate(() => document.fonts.ready)
-    await page.getByRole('textbox', { name: '상담할 내용' }).fill(question)
-    await page.getByRole('button', { name: '질문 전송' }).click()
-    await expect(page.getByRole('article').last()).toContainText(partial.trim())
-    const history = page.getByRole('region', { name: '대화 내역' })
-    await history.evaluate((el) => {
-      el.scrollTop = 500
-      el.dispatchEvent(new Event('scroll'))
-    })
+// The reload itself fails in 'error' mode and succeeds in 'tool' mode.
+for (const mode of ['error', 'tool'] as const) {
+  test(`${mode}: 답변 오류 뒤 대화 내역을 다시 받아도 위쪽을 읽던 위치를 유지한다`, async ({
+    page,
+  }) => {
+    const mock = await mockStream(page, mode, true)
+    try {
+      await slowHistory(page)
+      await page.goto('/chat/1')
+      await expect(page.getByRole('article')).toHaveCount(12)
+      await page.evaluate(() => document.fonts.ready)
+      await page.getByRole('textbox', { name: '상담할 내용' }).fill(question)
+      await page.getByRole('button', { name: '질문 전송' }).click()
+      await expect(page.getByRole('article').last()).toContainText(partial.trim())
+      const history = page.getByRole('region', { name: '대화 내역' })
+      await history.evaluate((el) => {
+        el.scrollTop = 500
+        el.dispatchEvent(new Event('scroll'))
+      })
 
-    mock.finish()
-    // The partial answer disappears once the saved history has been reloaded.
-    await expect(page.getByRole('article')).toHaveCount(13)
-    await expect(history).toHaveAttribute('aria-busy', 'false')
-    await expect.poll(() => history.evaluate((el) => Math.round(el.scrollTop))).toBe(500)
-  } finally {
-    await mock.close()
-  }
-})
+      mock.finish()
+      // The partial answer disappears once the saved history has been reloaded.
+      if (mode === 'tool') await expect(page.getByRole('article')).toHaveCount(13)
+      else await expect(page.getByRole('alert')).toContainText('저장 여부를 확인하지 못했습니다')
+      await expect(history).toHaveAttribute('aria-busy', 'false')
+      await expect.poll(() => history.evaluate((el) => Math.round(el.scrollTop))).toBe(500)
+    } finally {
+      await mock.close()
+    }
+  })
+}
