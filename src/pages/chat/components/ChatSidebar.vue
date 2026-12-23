@@ -124,7 +124,7 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
         :disabled="logoutPending || mutationPending"
         @click="emit('create')"
       >
-        <MessageCirclePlus :size="20" aria-hidden="true" />
+        <MessageCirclePlus :size="18" aria-hidden="true" />
         새 상담
       </BaseButton>
     </div>
@@ -275,8 +275,9 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
 
 .chat-sidebar__top {
   display: grid;
-  gap: var(--space-6);
-  padding: var(--space-6) 26px var(--space-6);
+  gap: var(--space-3);
+  // 위 여백은 로고를 대화 헤더 제목과 같은 높이에 맞춘 값이다.
+  padding: var(--space-5) 26px var(--space-4);
 }
 
 .chat-sidebar__brand,
@@ -293,7 +294,11 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
 }
 
 .chat-sidebar__new {
-  --control-height: 48px;
+  --control-height: 40px;
+
+  padding-block: 0;
+  font-size: var(--type-label);
+  font-weight: 600;
 }
 
 .chat-sidebar__heading {
@@ -518,6 +523,10 @@ function handleRoomLink(event: globalThis.MouseEvent, roomId: number) {
 @media (max-width: 720px) {
   .chat-sidebar__return {
     display: inline-grid;
+  }
+
+  .chat-sidebar__new {
+    --control-height: 44px;
   }
 
   .chat-sidebar__menu {

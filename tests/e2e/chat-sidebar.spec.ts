@@ -114,6 +114,29 @@ test('계정 영역은 닉네임, 메뉴, 로그아웃을 낮은 한 줄에 담�
   expect((await account.boundingBox())!.height).toBeLessThanOrEqual(57)
 })
 
+test('사이드바 상단은 로고를 대화 제목과 같은 높이에 두고 새 상담 버튼을 가볍게 보여준다', async ({
+  page,
+}) => {
+  await mockSession(page)
+  await page.goto('/chat')
+  const create = sidebar(page).getByRole('button', { name: '새 상담', exact: true })
+  expect((await create.boundingBox())!.height).toBe(40)
+  await expect(create).toHaveCSS('font-weight', '600')
+
+  const [logo, title] = await Promise.all(
+    [page.locator('.chat-sidebar__brand'), page.locator('.chat__header h1')].map(async (item) => {
+      const box = (await item.boundingBox())!
+      return box.y + box.height / 2
+    }),
+  )
+  expect(Math.abs(logo! - title!)).toBeLessThanOrEqual(1)
+
+  // 좁은 화면에서는 손가락으로 누르기 쉬운 높이를 지킨다.
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.getByRole('button', { name: '상담 목록' }).click()
+  expect((await create.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+})
+
 test('키보드 화살표로 16px씩 조절하고 현재 값을 알린다', async ({ page }) => {
   await mockSession(page)
   await page.goto('/chat')
